@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Sky Block Visualizer — ABU Robocon 2027</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: #0f1117;
+    color: #e0e0e0;
+    font-family: 'Segoe UI', system-ui, sans-serif;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    min-height: 100vh;
+    padding: 24px 16px;
+  }
+  h1 { font-size: 1.4rem; color: #fff; margin-bottom: 4px; text-align: center; }
+  .subtitle { font-size: 0.85rem; color: #888; margin-bottom: 28px; text-align: center; }
+  .scene-wrapper { display: flex; flex-direction: column; align-items: center; gap: 20px; }
+  .scene { width: 320px; height: 320px; perspective: 700px; cursor: grab; user-select: none; }
+  .scene:active { cursor: grabbing; }
+  .cube {
+    width: 180px; height: 180px;
+    position: relative;
+    transform-style: preserve-3d;
+    transform: rotateX(-25deg) rotateY(35deg);
+    margin: 70px auto;
+    transition: transform 0.05s linear;
+  }
+  .face {
+    position: absolute;
+    width: 180px; height: 180px;
+    border: 3px solid rgba(255,255,255,0.15);
+    display: flex; flex-direction: column;
+    align-items: center; justify-content: center;
+    font-size: 0.75rem; font-weight: 600;
+    color: #fff; text-shadow: 0 1px 3px rgba(0,0,0,0.6);
+    text-align: center; padding: 10px; gap: 4px;
+  }
+  .face-label { font-size: 1rem; font-weight: 700; letter-spacing: 1px; }
+  .face-sub { font-size: 0.65rem; opacity: 0.85; }
+  .top    { background: #df2222; transform: rotateX(90deg) translateZ(90px); }
+  .bottom { background: #3200ff; transform: rotateX(-90deg) translateZ(90px); }
+  .front  { background: #c9a96e; transform: translateZ(90px); }
+  .back   { background: #b89258; transform: rotateY(180deg) translateZ(90px); }
+  .left   { background: #b89258; transform: rotateY(-90deg) translateZ(90px); }
+  .right  { background: #c9a96e; transform: rotateY(90deg) translateZ(90px); }
+  .sticker-grid {
+    position: absolute; inset: 0;
+    display: grid; grid-template-columns: repeat(3,1fr); grid-template-rows: repeat(3,1fr);
+    opacity: 0.3;
+  }
+  .sticker-grid div { border: 1px solid rgba(255,255,255,0.4); }
+  .hook-dot {
+    width: 10px; height: 10px; background: rgba(255,255,255,0.7);
+    border-radius: 50%; position: absolute; bottom: 10px; right: 10px;
+  }
+  .controls { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
+  .btn {
+    padding: 8px 18px; border-radius: 8px; border: 1px solid #444;
+    background: #1e2030; color: #ccc; cursor: pointer; font-size: 0.8rem;
+    transition: background 0.15s;
+  }
+  .btn:hover { background: #2a2f45; color: #fff; }
+  .btn.active { background: #3d4466; border-color: #6672cc; color: #fff; }
+  .info-grid {
+    display: grid; grid-template-columns: 1fr 1fr;
+    gap: 10px; max-width: 420px; width: 100%; margin-top: 8px;
+  }
+  .info-card {
+    background: #1a1d2b; border: 1px solid #2d3148;
+    border-radius: 10px; padding: 12px 14px;
+  }
+  .info-card h3 { font-size: 0.75rem; color: #888; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 6px; }
+  .info-card p { font-size: 0.85rem; color: #ddd; line-height: 1.4; }
+  .info-card.red-card { border-left: 3px solid #df2222; }
+  .info-card.blue-card { border-left: 3px solid #3200ff; }
+  .info-card.full { grid-column: 1 / -1; }
+  .scoring-row {
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 6px 0; border-bottom: 1px solid #252840; font-size: 0.85rem;
+  }
+  .scoring-row:last-child { border-bottom: none; }
+  .pts { font-weight: 700; color: #ffd166; }
+  .color-indicator { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: middle; }
+  .drag-hint { font-size: 0.72rem; color: #555; text-align: center; margin-top: -8px; }
+  .dim-label {
+    display: flex; align-items: center; gap: 6px; font-size: 0.82rem; color: #aaa;
+    background: #1a1d2b; border: 1px solid #2d3148; border-radius: 6px; padding: 6px 12px;
+  }
+  .dim-label span { color: #ffd166; font-weight: 600; }
+</style>
+</head>
+<body>
+<h1>Sky Block — ABU Robocon 2027</h1>
+<p class="subtitle">Drag to rotate · Inspect all 6 faces</p>
+<div class="scene-wrapper">
+  <div class="dim-label">
+    Size: <span>200 mm × 200 mm × 200 mm</span> &nbsp;|&nbsp; Weight: <span>~220 g</span>
+  </div>
+  <div class="scene" id="scene">
+    <div class="cube" id="cube">
+      <div class="face top">
+        <div class="sticker-grid"><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div></div>
+        <span class="face-label">🔴 RED</span>
+        <span class="face-sub">TOP FACE<br>Red team scores when this faces UP</span>
+        <div class="hook-dot"></div>
+      </div>
+      <div class="face bottom">
+        <div class="sticker-grid"><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div></div>
+        <span class="face-label">🔵 BLUE</span>
+        <span class="face-sub">BOTTOM FACE<br>Flip block → Blue team scores</span>
+        <div class="hook-dot"></div>
+      </div>
+      <div class="face front">
+        <div class="sticker-grid"><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div></div>
+        <span class="face-label" style="color:#3a2000">📦</span>
+        <span class="face-sub" style="color:#3a2000">3-layer corrugated<br>cardboard</span>
+      </div>
+      <div class="face back">
+        <div class="sticker-grid"><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div></div>
+        <span class="face-sub" style="color:#3a2000">Matte BOPP<br>outer surface</span>
+      </div>
+      <div class="face left">
+        <div class="sticker-grid"><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div></div>
+        <span class="face-sub" style="color:#3a2000">Reinforced<br>claws/hooks</span>
+      </div>
+      <div class="face right">
+        <div class="sticker-grid"><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div></div>
+        <span class="face-sub" style="color:#3a2000">Single-wall<br>corrugated board</span>
+      </div>
+    </div>
+  </div>
+  <p class="drag-hint">Drag the cube to rotate it</p>
+  <div class="controls">
+    <button class="btn" onclick="showFace('red')">View Red Face (Top)</button>
+    <button class="btn" onclick="showFace('blue')">View Blue Face (Bottom)</button>
+    <button class="btn" onclick="resetView()">Reset View</button>
+    <button class="btn" id="btn-spin" onclick="toggleSpin()">Auto Spin</button>
+  </div>
+  <div class="info-grid">
+    <div class="info-card red-card">
+      <h3>🔴 Red Face (Top)</h3>
+      <p>When <strong>Red</strong> faces UP → Red team earns points from this Sky Block</p>
+    </div>
+    <div class="info-card blue-card">
+      <h3>🔵 Blue Face (Bottom)</h3>
+      <p>Flip the block → Blue faces UP → Blue team "steals" the tower's Sky Block points</p>
+    </div>
+    <div class="info-card full">
+      <h3>Scoring by placement level</h3>
+      <div class="scoring-row">
+        <span><span class="color-indicator" style="background:#22a76e"></span>Sky Block on Level 1 (L1)</span>
+        <span class="pts">40 pts</span>
+      </div>
+      <div class="scoring-row">
+        <span><span class="color-indicator" style="background:#22a76e"></span>Sky Block on Level 2 (L2)</span>
+        <span class="pts">80 pts</span>
+      </div>
+    </div>
+    <div class="info-card full">
+      <h3>🪝 Reinforced Claws / Hooks — Why?</h3>
+      <p>Robots may use <strong>suction cup mechanisms</strong> to pick up blocks. Without reinforcement, the suction could pull the box open. The claws/hooks on the box flaps keep the cardboard box sealed shut even under suction lift force.</p>
+    </div>
+    <div class="info-card full">
+      <h3>📌 Key Rules</h3>
+      <div class="scoring-row"><span>Total in play</span><span class="pts">12 units (shared)</span></div>
+      <div class="scoring-row"><span>Collected from</span><span class="pts">Ground Shared Area</span></div>
+      <div class="scoring-row"><span>Collected by</span><span class="pts">TR robot</span></div>
+      <div class="scoring-row"><span>Placed by</span><span class="pts">BR robot (on tower top)</span></div>
+      <div class="scoring-row"><span>Can be flipped/stolen</span><span class="pts">Yes ✓</span></div>
+    </div>
+  </div>
+</div>
+<script>
+  const cube = document.getElementById('cube');
+  const scene = document.getElementById('scene');
+  let rotX = -25, rotY = 35;
+  let spinning = false, spinAnim = null;
+  let isDragging = false, lastX = 0, lastY = 0;
+
+  function applyRotation() {
+    cube.style.transform = `rotateX(${rotX}deg) rotateY(${rotY}deg)`;
+  }
+
+  scene.addEventListener('mousedown', e => { isDragging = true; lastX = e.clientX; lastY = e.clientY; if (spinning) toggleSpin(); });
+  window.addEventListener('mousemove', e => {
+    if (!isDragging) return;
+    rotY += (e.clientX - lastX) * 0.6;
+    rotX -= (e.clientY - lastY) * 0.6;
+    lastX = e.clientX; lastY = e.clientY;
+    applyRotation();
+  });
+  window.addEventListener('mouseup', () => isDragging = false);
+
+  scene.addEventListener('touchstart', e => { isDragging = true; lastX = e.touches[0].clientX; lastY = e.touches[0].clientY; if (spinning) toggleSpin(); }, {passive:true});
+  window.addEventListener('touchmove', e => {
+    if (!isDragging) return;
+    rotY += (e.touches[0].clientX - lastX) * 0.6;
+    rotX -= (e.touches[0].clientY - lastY) * 0.6;
+    lastX = e.touches[0].clientX; lastY = e.touches[0].clientY;
+    applyRotation();
+  }, {passive:true});
+  window.addEventListener('touchend', () => isDragging = false);
+
+  function showFace(face) {
+    if (spinning) toggleSpin();
+    if (face === 'red') { rotX = -90; rotY = 0; }
+    else { rotX = 90; rotY = 0; }
+    applyRotation();
+  }
+
+  function resetView() { if (spinning) toggleSpin(); rotX = -25; rotY = 35; applyRotation(); }
+
+  function toggleSpin() {
+    spinning = !spinning;
+    const btn = document.getElementById('btn-spin');
+    btn.classList.toggle('active', spinning);
+    btn.textContent = spinning ? 'Stop Spin' : 'Auto Spin';
+    if (spinning) {
+      (function loop() { if (!spinning) return; rotY += 0.5; applyRotation(); spinAnim = requestAnimationFrame(loop); })();
+    } else { cancelAnimationFrame(spinAnim); }
+  }
+</script>
+</body>
+</html>

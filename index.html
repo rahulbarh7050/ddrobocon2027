@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Robocon 2027 visualizers</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    min-height: 100vh; background: #d9d5cf; color: #222;
+    font-family: 'Segoe UI', system-ui, sans-serif;
+    display: flex; align-items: center; justify-content: center; padding: 24px 16px;
+  }
+  main { width: 100%; max-width: 720px; }
+  h1 { font-size: 1.8rem; margin-bottom: 6px; }
+  p { line-height: 1.5; color: #444; }
+  .links { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; margin: 24px 0; }
+  a.card {
+    display: block; background: #fff; border-radius: 10px; padding: 20px;
+    text-decoration: none; color: inherit; border-top: 6px solid #df2222;
+  }
+  a.card.blue { border-top-color: #3200ff; }
+  a.card:hover, a.card:focus-visible { box-shadow: 0 4px 16px rgba(0,0,0,0.18); }
+  a.card h2 { font-size: 1.15rem; margin-bottom: 6px; }
+  .note { font-size: 0.85rem; color: #555; }
+</style>
+</head>
+<body>
+<main>
+  <h1>ABU Robocon 2027 visualizers</h1>
+  <p>Interactive 3D models of the game field and the Sky Block.</p>
+  <div class="links">
+    <a class="card" href="arena_visualizer.html">
+      <h2>Arena</h2>
+      <p>The full game field with ramps, stairs, Building Spots and blocks. Orbit, zoom and hover for sizes.</p>
+    </a>
+    <a class="card blue" href="skyblock_visualizer.html">
+      <h2>Sky Block</h2>
+      <p>The red and blue 200 mm cube, with how it scores and what its hooks do.</p>
+    </a>
+  </div>
+  <p class="note">Unofficial study aid. Some positions are measured from the rulebook figures and are approximate. Always check the official rulebook.</p>
+</main>
+</body>
+</html>

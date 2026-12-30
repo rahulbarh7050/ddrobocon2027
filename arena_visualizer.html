@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ABU Robocon 2027 Arena — 3D Visualizer</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { background: #111; overflow: hidden; font-family: 'Segoe UI', system-ui, sans-serif; }
+  canvas { display: block; }
+  #ui {
+    position: absolute; top: 12px; left: 12px;
+    background: rgba(15,17,23,0.92); border: 1px solid #333;
+    border-radius: 10px; padding: 14px 18px; color: #ccc;
+    max-width: 260px; z-index: 10;
+  }
+  #ui h1 { font-size: 1rem; color: #fff; margin-bottom: 2px; }
+  #ui .sub { font-size: 0.7rem; color: #777; margin-bottom: 10px; }
+  #ui label { font-size: 0.75rem; display: block; margin: 6px 0 2px; color: #aaa; }
+  #ui input[type=checkbox] { margin-right: 6px; }
+  #ui .row { display: flex; align-items: center; gap: 6px; margin: 3px 0; font-size: 0.75rem; }
+  #ui .swatch { width: 12px; height: 12px; border-radius: 2px; flex-shrink: 0; }
+  .btn-row { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+  .btn {
+    padding: 5px 10px; border-radius: 6px; border: 1px solid #444;
+    background: #1e2030; color: #ccc; cursor: pointer; font-size: 0.7rem;
+  }
+  .btn:hover { background: #2a2f45; color: #fff; }
+  #tooltip {
+    position: absolute; display: none; background: rgba(0,0,0,0.85);
+    color: #fff; padding: 6px 10px; border-radius: 6px; font-size: 0.75rem;
+    pointer-events: none; z-index: 20; max-width: 250px;
+  }
+</style>
+</head>
+<body>
+<div id="ui">
+  <h1>ABU Robocon 2027 Arena</h1>
+  <p class="sub">Drag to orbit · Scroll to zoom · Right-drag to pan</p>
+  <label>Show/Hide Layers:</label>
+  <div class="row"><input type="checkbox" id="chkBlocks" checked onchange="toggleLayer('blocks')"> Earth & Sky Blocks</div>
+  <div class="row"><input type="checkbox" id="chkLabels" checked onchange="toggleLayer('labels')"> Zone Labels</div>
+  <div class="row"><input type="checkbox" id="chkDims" onchange="toggleLayer('dims')"> Dimensions</div>
+  <label>Legend:</label>
+  <div class="row"><div class="swatch" style="background:#f0d2d2"></div> Red Ground Area</div>
+  <div class="row"><div class="swatch" style="background:#aad2e6"></div> Blue Ground Area</div>
+  <div class="row"><div class="swatch" style="background:#ebb4a0"></div> Level 1 — Red</div>
+  <div class="row"><div class="swatch" style="background:#96d7dc"></div> Level 1 — Blue</div>
+  <div class="row"><div class="swatch" style="background:#bebeb9"></div> Level 2</div>
+  <div class="row"><div class="swatch" style="background:#286432"></div> Building Spots (6 on L1, 4 on L2)</div>
+  <div class="row"><div class="swatch" style="background:#c8968c"></div> Ramp + Stairs (Red)</div>
+  <div class="row"><div class="swatch" style="background:#82b4c8"></div> Ramp + Stairs (Blue)</div>
+  <div class="row"><div class="swatch" style="background:#f5aa3c"></div> Transfer Area (Red)</div>
+  <div class="row"><div class="swatch" style="background:#3caaf5"></div> Transfer Area (Blue)</div>
+  <div class="row"><div class="swatch" style="background:#df2222"></div> Red Start / Retry / Storage</div>
+  <div class="row"><div class="swatch" style="background:#3200ff"></div> Blue Start / Retry / Storage</div>
+  <div class="row"><div class="swatch" style="background:#f5f0c8"></div> Shared Areas</div>
+  <div class="btn-row">
+    <button class="btn" onclick="setCam('book')">Rulebook View</button>
+    <button class="btn" onclick="setCam('iso')">Corner View</button>
+    <button class="btn" onclick="setCam('front')">Front</button>
+    <button class="btn" onclick="setCam('top')">Top</button>
+    <button class="btn" onclick="setCam('red')">Red Side</button>
+    <button class="btn" onclick="setCam('blue')">Blue Side</button>
+  </div>
+</div>
+<div id="tooltip"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+// Units are mm. X: 0 = red side, 11000 = blue side. Z: 0 = storage end, 11000 = start-zone end. Y = height.
+// Positions without a printed dimension were measured from rulebook Figures 2 and 3.
+const S = 1/1000;
+const FW = 11000, MID = FW/2;
+const L1H = 600, L2H = 900;
+const L1 = { x0: 2500, x1: 8500, z0: 2500, z1: 8500 };
+const L2 = { x0: 4000, x1: 7000, z0: 4000, z1: 7000 };
+const RAMP_Z0 = 2800, RAMP_Z1 = 6300, TRANSFER_Z1 = 7300, STEP_D = 300, STEP_H = 150;
+const SIDE_W = 1000;
+const FENCE_H = 80, FENCE_T = 50;
+
+const C = {
+  groundRed: 0xf0d2d2, groundBlue: 0xaad2e6, shared: 0xf5f0c8,
+  red: 0xdf2222, blue: 0x3200ff, brown: 0x643e00, grey: 0xbebeb9, wall: 0x9a9a95,
+  l1Red: 0xebb4a0, l1Blue: 0x96d7dc, rampRed: 0xc8968c, rampBlue: 0x82b4c8,
+  transferRed: 0xf5aa3c, transferBlue: 0x3caaf5, green: 0x286432, ball: 0xffd91a
+};
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xd9d5cf);
+
+const camera = new THREE.PerspectiveCamera(40, innerWidth/innerHeight, 0.1, 100);
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.appendChild(renderer.domElement);
+
+const controls = new THREE.OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.08;
+controls.maxPolarAngle = Math.PI/2 - 0.01;
+
+scene.add(new THREE.AmbientLight(0xffffff, 0.62));
+const sun = new THREE.DirectionalLight(0xffffff, 0.45);
+sun.position.set(1, 14, 15);
+sun.target.position.set(5.5, 0, 5.5);
+sun.castShadow = true;
+Object.assign(sun.shadow.camera, { left: -9, right: 9, top: 9, bottom: -9, near: 1, far: 40 });
+sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.bias = -0.0005;
+scene.add(sun, sun.target);
+
+const blocksGroup = new THREE.Group(), labelsGroup = new THREE.Group(), dimsGroup = new THREE.Group();
+dimsGroup.visible = false;
+scene.add(blocksGroup, labelsGroup, dimsGroup);
+
+// ---------- helpers ----------
+const edgeMat = new THREE.LineBasicMaterial({ color: 0x222222, transparent: true, opacity: 0.55 });
+
+function addMesh(geo, color, name, parent, edges) {
+  const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color, roughness: 0.85 }));
+  m.castShadow = m.receiveShadow = true;
+  m.userData.label = name;
+  if (edges) m.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo, 20), edgeMat));
+  (parent || scene).add(m);
+  return m;
+}
+function box(x0, x1, y0, y1, z0, z1, color, name, parent, edges = true) {
+  const m = addMesh(new THREE.BoxGeometry((x1-x0)*S, (y1-y0)*S, (z1-z0)*S), color, name, parent, edges);
+  m.position.set((x0+x1)/2*S, (y0+y1)/2*S, (z0+z1)/2*S);
+  return m;
+}
+// Painted zone: a thin layer lying on a surface at height y.
+function paint(x0, x1, z0, z1, y, color, name, layer = 1) {
+  const m = box(x0, x1, y, y + 5*layer, z0, z1, color, name);
+  m.castShadow = false;
+  return m;
+}
+// Runs f once per team; mx() mirrors an X range across the center line for blue.
+function bothTeams(f) {
+  f('Red', (a, b) => [a, b], true);
+  f('Blue', (a, b) => [FW-b, FW-a], false);
+}
+
+// ---------- ground ----------
+box(0, FW, -60, -1, 0, FW, C.brown, 'Game Field (11000 × 11000 mm)');
+box(0, MID, -1, 0, 0, FW, C.groundRed, 'Red Ground Area', null, false);
+box(MID, FW, -1, 0, 0, FW, C.groundBlue, 'Blue Ground Area', null, false);
+
+const T = 60;
+[[-T, FW+T, -T, 0], [-T, FW+T, FW, FW+T], [-T, 0, 0, FW], [FW, FW+T, 0, FW]]
+  .forEach(([a, b, c, d]) => box(a, b, -60, FENCE_H, c, d, C.brown, 'Game Field Boundary'));
+
+// ---------- shared areas on the ground ----------
+const MUSTIKA_Z = 1250, SKY_Z = 9775;
+paint(MID-500, MID+500, MUSTIKA_Z-500, MUSTIKA_Z+500, 0, C.shared, 'Mustika Shared Area (1000 × 1000 mm)');
+paint(MID-600, MID+600, SKY_Z-600, SKY_Z+600, 0, C.shared, 'Ground Shared Area (1200 × 1200 mm) — 12 Sky Blocks');
+paint(MID-100, MID+100, SKY_Z-100, SKY_Z+100, 0, C.brown, 'Center of the 5×5 grid (left empty)', 2);
+
+// ---------- center divider (stops at every shared area) ----------
+const fence = (z0, z1, y) => box(MID-FENCE_T/2, MID+FENCE_T/2, y, y+FENCE_H, z0, z1, C.brown, 'Center Divider Fence');
+fence(0, MUSTIKA_Z-500, 0);
+fence(MUSTIKA_Z+500, L1.z0, 0);
+fence(L1.z1, SKY_Z-600, 0);
+fence(SKY_Z+600, FW, 0);
+fence(L1.z0+750, L2.z0, L1H);
+fence(L2.z1, L1.z1-750, L1H);
+
+// ---------- Level 1 and Level 2 ----------
+box(L1.x0, L1.x1, 0, L1H-10, L1.z0, L1.z1, C.wall, 'L1 Side Wall (600 mm high)');
+box(L1.x0, MID, L1H-10, L1H, L1.z0, L1.z1, C.l1Red, 'Level 1 — Red side (600 mm above ground)', null, false);
+box(MID, L1.x1, L1H-10, L1H, L1.z0, L1.z1, C.l1Blue, 'Level 1 — Blue side (600 mm above ground)', null, false);
+box(L2.x0, L2.x1, L1H, L2H-10, L2.z0, L2.z1, C.wall, 'L2 Side Wall (300 mm high)');
+box(L2.x0, L2.x1, L2H-10, L2H, L2.z0, L2.z1, C.grey, 'Level 2 (3000 × 3000 mm, 900 mm above ground) — all shared');
+
+const spot = (x0, z0, y, name) => paint(x0, x0+500, z0, z0+500, y, C.green, name, 2);
+[[L1.z0, L1.z0+750, L1.z0], [L1.z1-750, L1.z1, L1.z1-500]].forEach(([z0, z1, sz]) => {
+  paint(MID-500, MID+500, z0, z1, L1H, C.shared, 'L1 Shared Area (1000 × 750 mm)');
+  spot(MID-250, sz, L1H, 'Building Spot — L1 Shared (500 × 500 mm)');
+});
+[L2.x0, L2.x1-500].forEach(x => [L2.z0, L2.z1-500].forEach(z =>
+  spot(x, z, L2H, 'Building Spot — L2 Shared (500 × 500 mm)')));
+
+// ---------- per-team elements ----------
+function ramp(x0, x1, color, name) {
+  const sh = new THREE.Shape();
+  sh.moveTo(RAMP_Z0*S, 0); sh.lineTo(RAMP_Z1*S, 0); sh.lineTo(RAMP_Z1*S, L1H*S); sh.closePath();
+  const geo = new THREE.ExtrudeGeometry(sh, { depth: (x1-x0)*S, bevelEnabled: false });
+  geo.rotateY(-Math.PI/2);
+  addMesh(geo, color, name, null, true).position.x = x1*S;
+}
+
+bothTeams((team, mx, isRed) => {
+  const main = isRed ? C.red : C.blue, side = isRed ? C.rampRed : C.rampBlue;
+  const pad = (a, b, z0, z1, y, color, name, layer) => paint(...mx(a, b), z0, z1, y, color, name, layer);
+
+  pad(0, 700, FW-700, FW, 0, main, `${team} Start / Retry Zone (700 × 700 mm)`);
+  pad(800, 1500, FW-700, FW, 0, main, `${team} Start / Retry Zone (700 × 700 mm)`);
+  pad(0, 2000, 0, 1000, 0, main, `${team} Storage Area (2000 × 1000 mm) — 20 Earth Blocks`);
+
+  // Ramp -> Transfer Area -> stairs, in one line along the outer side of L1
+  const [sx0, sx1] = mx(L1.x0 - SIDE_W, L1.x0);
+  ramp(sx0, sx1, side, `${team} Ramp (3500 mm long, rises 600 mm)`);
+  box(sx0, sx1, 0, L1H, RAMP_Z1, TRANSFER_Z1, side, `${team} Transfer Area platform`);
+  paint(sx0, sx1, RAMP_Z1, TRANSFER_Z1, L1H, isRed ? C.transferRed : C.transferBlue,
+    `${team} Transfer Area (1000 × 1000 mm) — TR hands blocks to BR here`);
+  for (let i = 0; i < 3; i++) {
+    const h = L1H - (i+1)*STEP_H, z = TRANSFER_Z1 + i*STEP_D;
+    box(sx0, sx1, 0, h, z, z+STEP_D, side, `${team} L1 Stairs — tread at ${h} mm (300 × 1000 × 150 mm step)`);
+  }
+
+  // One step up to L2, in the middle of L2's outer side
+  box(...mx(L2.x0-300, L2.x0), L1H, L1H+150, MID-500, MID+500, isRed ? C.l1Red : C.l1Blue,
+    `${team} L2 Stairs (300 × 1000 × 150 mm)`);
+
+  [L1.z0, L1.z1-500].forEach(z => spot(mx(L1.x0, L1.x0+500)[0], z, L1H,
+    `Building Spot — L1 ${team} exclusive (500 × 500 mm)`));
+  pad(3300, 4000, L1.z0, L1.z0+700, L1H, main, `${team} L1 Retry Zone (700 × 700 mm)`);
+
+  // Perimeter barrier, open only at the Transfer Area
+  const bx = mx(L1.x0, L1.x0+FENCE_T), y = [L1H, L1H+FENCE_H], n = 'L1 Perimeter Barrier';
+  box(...bx, ...y, L1.z0, RAMP_Z1, C.brown, n);
+  box(...bx, ...y, TRANSFER_Z1, L1.z1, C.brown, n);
+
+  for (let c = 0; c < 5; c++) for (let r = 0; r < 2; r++) for (let h = 0; h < 2; h++) {
+    const x = 85 + c*370, z = 140 + r*370;
+    box(...mx(x, x+350), 5+h*350, 355+h*350, z, z+350, main,
+      `${team} Earth Block (350 mm cube, ~600 g)`, blocksGroup);
+  }
+});
+box(L1.x0, L1.x1, L1H, L1H+FENCE_H, L1.z0, L1.z0+FENCE_T, C.brown, 'L1 Perimeter Barrier');
+box(L1.x0, L1.x1, L1H, L1H+FENCE_H, L1.z1-FENCE_T, L1.z1, C.brown, 'L1 Perimeter Barrier');
+
+// ---------- pillars (Ø270, receptacle Ø180 × 100 deep) ----------
+function pillar(z, y, h, name) {
+  const pts = [[0, 0], [135, 0], [135, h], [90, h], [90, h-100], [0, h-100]].map(([r, v]) => new THREE.Vector2(r*S, v*S));
+  const m = addMesh(new THREE.LatheGeometry(pts, 48), C.brown, name);
+  m.material.side = THREE.DoubleSide;
+  m.position.set(MID*S, y*S, z*S);
+}
+pillar(MUSTIKA_Z, 0, 500, 'Mustika Pillar (Ø270 mm, 500 mm high)');
+pillar(MID, L2H, 800, 'Central Pillar (Ø270 mm, 800 mm high) — Mustika goes here');
+const ball = addMesh(new THREE.SphereGeometry(105*S, 32, 24), C.ball, 'Mustika (Mikasa V300W, Ø210 mm) — 250 points', blocksGroup);
+ball.position.set(MID*S, (500+54)*S, MUSTIKA_Z*S);
+
+// ---------- Sky Blocks, rulebook Figure 4 (first row = storage end) ----------
+// 2 letters = colors of the two halves; '|' split runs left/right, '-' split runs back/front
+const SKY = [
+  ['-RB', null, '-RB', null, '-BR'],
+  [null, '|BR', null, '|RB', null],
+  ['-BR', null, null, null, '-RB'],
+  [null, '|RB', null, '|BR', null],
+  ['-RB', null, '-BR', null, '-BR']
+];
+SKY.forEach((row, r) => row.forEach((cell, c) => {
+  if (!cell) return;
+  const x = MID-500 + c*200, z = SKY_Z-500 + r*200, col = k => k === 'R' ? C.red : C.blue;
+  const n = 'Sky Block (200 mm cube, half red / half blue, ~220 g)';
+  const g = 4;
+  if (cell[0] === '-') {
+    box(x+g, x+200-g, 5, 205, z+g, z+100, col(cell[1]), n, blocksGroup);
+    box(x+g, x+200-g, 5, 205, z+100, z+200-g, col(cell[2]), n, blocksGroup);
+  } else {
+    box(x+g, x+100, 5, 205, z+g, z+200-g, col(cell[1]), n, blocksGroup);
+    box(x+100, x+200-g, 5, 205, z+g, z+200-g, col(cell[2]), n, blocksGroup);
+  }
+}));
+
+// ---------- labels ----------
+function sprite(text, x, y, z, fg, bg, parent) {
+  const cv = document.createElement('canvas'), ctx = cv.getContext('2d');
+  const font = '600 44px Segoe UI, system-ui, sans-serif';
+  ctx.font = font;
+  cv.width = Math.ceil(ctx.measureText(text).width) + 36; cv.height = 68;
+  ctx.font = font; ctx.fillStyle = bg; ctx.fillRect(0, 0, cv.width, cv.height);
+  ctx.fillStyle = fg; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText(text, cv.width/2, 36);
+  const tex = new THREE.CanvasTexture(cv);
+  tex.minFilter = THREE.LinearFilter;
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false }));
+  sp.position.set(x*S, y*S, z*S);
+  sp.scale.set(0.26*cv.width/cv.height, 0.26, 1);
+  sp.renderOrder = 10;
+  parent.add(sp);
+}
+const label = (t, x, y, z, bg = 'rgba(30,30,34,0.82)') => sprite(t, x, y, z, '#fff', bg, labelsGroup);
+bothTeams((team, mx, isRed) => {
+  const at = x => isRed ? x : FW-x, bg = isRed ? 'rgba(170,20,20,0.88)' : 'rgba(35,10,190,0.88)';
+  label('Storage Area', at(1000), 60, 1330, bg);
+  label('Start / Retry Zone', at(1000), 60, 10050, bg);
+  label('Ground Area', at(750), 60, 4600, bg);
+  label('Ramp', at(2000), 400, 4500, bg);
+  label('Transfer Area', at(2000), L1H+60, 6800, bg);
+  label('Stairs', at(900), 60, 7750, bg);
+  label('Level 1', at(3150), L1H+60, 4300, bg);
+  label('L1 Retry Zone', at(3650), L1H+60, 3400, bg);
+});
+label('Mustika Pillar', MID, 60, 1950);
+label('Ground Shared Area', MID, 60, 10550);
+label('Level 2', MID, L2H+60, 4500);
+label('Central Pillar', MID, L2H+60, 6000);
+label('L1 Shared', MID, L1H+60, 7600);
+
+// ---------- dimensions ----------
+function dim(a, b, text) {
+  const p = [a, b].map(v => new THREE.Vector3(v[0]*S, v[1]*S, v[2]*S));
+  const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(p),
+    new THREE.LineBasicMaterial({ color: 0x000000, depthTest: false }));
+  line.renderOrder = 9;
+  dimsGroup.add(line);
+  sprite(text, (a[0]+b[0])/2, (a[1]+b[1])/2, (a[2]+b[2])/2, '#111', 'rgba(255,255,255,0.9)', dimsGroup);
+}
+dim([0, 0, FW+350], [FW, 0, FW+350], '11000 mm');
+dim([-350, 0, 0], [-350, 0, FW], '11000 mm');
+dim([L1.x0, L1H, L1.z1+150], [L1.x1, L1H, L1.z1+150], 'L1: 6000 mm');
+dim([L2.x0, L2H, L2.z1+150], [L2.x1, L2H, L2.z1+150], 'L2: 3000 mm');
+dim([1300, 0, RAMP_Z0], [1300, 0, RAMP_Z1], '3500 mm');
+dim([1300, 0, RAMP_Z1], [1300, 0, 8200], '1900 mm');
+dim([1500, 0, 8400], [2500, 0, 8400], '1000 mm');
+dim([L1.x1, 0, L1.z1+80], [L1.x1, L1H, L1.z1+80], '600 mm');
+dim([L2.x1+80, L1H, L2.z1], [L2.x1+80, L2H, L2.z1], '300 mm');
+dim([MID+250, L2H, MID], [MID+250, L2H+800, MID], '800 mm');
+
+// ---------- tooltip ----------
+const ray = new THREE.Raycaster(), mouse = new THREE.Vector2(), tip = document.getElementById('tooltip');
+const pickable = [];
+scene.traverse(o => { if (o.isMesh && o.userData.label) pickable.push(o); });
+renderer.domElement.addEventListener('mousemove', e => {
+  mouse.set(e.clientX/innerWidth*2 - 1, 1 - e.clientY/innerHeight*2);
+  ray.setFromCamera(mouse, camera);
+  const hit = ray.intersectObjects(pickable.filter(o => o.parent.visible))[0];
+  tip.style.display = hit ? 'block' : 'none';
+  if (!hit) return;
+  tip.textContent = hit.object.userData.label;
+  tip.style.left = Math.min(e.clientX+15, innerWidth-260) + 'px';
+  tip.style.top = (e.clientY+15) + 'px';
+});
+
+// ---------- controls ----------
+function toggleLayer(name) {
+  const [g, id] = { blocks: [blocksGroup, 'chkBlocks'], labels: [labelsGroup, 'chkLabels'], dims: [dimsGroup, 'chkDims'] }[name];
+  g.visible = document.getElementById(id).checked;
+}
+const VIEWS = {
+  book:  [5.5, 14.5, 17.5],
+  iso:   [-5, 11.5, 20],
+  front: [5.5, 5, 21],
+  top:   [5.5, 18.5, 5.51],
+  red:   [-10.5, 5, 5.5],
+  blue:  [21.5, 5, 5.5]
+};
+function setCam(v) {
+  controls.target.set(5.5, 0.3, 5.5);
+  camera.position.set(...VIEWS[v]);
+  controls.update();
+}
+setCam('book');
+
+(function animate() {
+  requestAnimationFrame(animate);
+  controls.update();
+  renderer.render(scene, camera);
+})();
+addEventListener('resize', () => {
+  camera.aspect = innerWidth/innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+</script>
+</body>
+</html>
