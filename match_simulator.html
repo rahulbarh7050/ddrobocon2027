@@ -1,0 +1,988 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Robocon 2027 match simulator</title>
+<style>
+  :root { --team: #df2222; }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { background: #d9d5cf; overflow: hidden; font-family: 'Segoe UI', system-ui, sans-serif; color: #eee; }
+  canvas { display: block; }
+  .panel { position: absolute; background: rgba(20,22,28,0.9); border-radius: 10px; padding: 12px 16px; font-size: 0.8rem; line-height: 1.45; }
+  #top { top: 12px; left: 50%; transform: translateX(-50%); display: flex; gap: 24px; align-items: center; border-bottom: 4px solid var(--team); white-space: nowrap; }
+  #top b { display: block; font-size: 1.7rem; line-height: 1.1; font-variant-numeric: tabular-nums; }
+  #top span { color: #aaa; font-size: 0.72rem; }
+  #left { top: 12px; left: 12px; width: 232px; }
+  #right { top: 12px; right: 12px; width: 232px; }
+  h2 { font-size: 0.85rem; margin-bottom: 4px; }
+  h2:not(:first-child) { margin-top: 10px; }
+  .row { display: flex; justify-content: space-between; gap: 8px; }
+  .row span:last-child { font-variant-numeric: tabular-nums; }
+  .done { color: #7fdc9a; }
+  .muted { color: #a5a8b0; }
+  .active { color: #ffd166; }
+  kbd { background: #3a3e4a; border-radius: 4px; padding: 0 6px; font: inherit; font-weight: 600; color: #fff; }
+  #msg { bottom: 78px; left: 50%; transform: translateX(-50%); max-width: min(620px, 92vw); text-align: center; font-size: 0.95rem; display: none; }
+  #msg.bad { background: rgba(165,20,20,0.95); }
+  #prompt { bottom: 20px; left: 50%; transform: translateX(-50%); max-width: 92vw; text-align: center; font-size: 0.95rem; }
+  .cover { position: absolute; inset: 0; background: rgba(15,16,22,0.62); display: flex; align-items: center; justify-content: center; padding: 16px; overflow: auto; z-index: 5; }
+  .card { background: #191c24; border-radius: 12px; padding: 24px; width: 100%; max-width: 560px; margin: auto; font-size: 0.9rem; line-height: 1.5; border-top: 6px solid var(--team); }
+  .card h1 { font-size: 1.4rem; margin-bottom: 6px; }
+  fieldset { border: 0; margin-top: 14px; }
+  legend { font-weight: 600; margin-bottom: 4px; }
+  fieldset label { display: block; padding: 3px 0; cursor: pointer; }
+  button { font: inherit; color: #fff; background: #3a3e4a; border: 0; border-radius: 8px; padding: 8px 14px; cursor: pointer; }
+  button:hover { background: #4b5060; }
+  button:focus-visible { outline: 3px solid #ffd166; }
+  .go { background: var(--team); font-weight: 600; margin-top: 18px; width: 100%; padding: 12px; font-size: 1rem; }
+  .go:hover { background: var(--team); filter: brightness(1.15); }
+  .btns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .btns button { padding: 5px 9px; font-size: 0.75rem; }
+  #touch { display: none; }
+  #stick { position: absolute; left: 20px; bottom: 110px; width: 120px; height: 120px; border-radius: 50%; background: rgba(20,22,28,0.5); touch-action: none; }
+  #knob { position: absolute; left: 35px; top: 35px; width: 50px; height: 50px; border-radius: 50%; background: #fff; opacity: 0.85; }
+  #tbtn { position: absolute; right: 20px; bottom: 110px; display: grid; gap: 10px; }
+  #tbtn button { padding: 16px; background: rgba(20,22,28,0.85); }
+  @media (pointer: coarse) { #touch { display: block; } }
+  @media (max-width: 900px) { #right { display: none; } #left { top: 92px; width: 190px; font-size: 0.7rem; padding: 8px 10px; } #top { gap: 14px; padding: 8px 12px; } #top b { font-size: 1.2rem; } }
+</style>
+</head>
+<body>
+<div class="panel" id="top">
+  <div><span>Time</span><b id="time">3:00</b></div>
+  <div><span id="teamName">Red Team</span><b id="score">0</b></div>
+  <div><span>Sanctuary Mandate</span><b id="mandate">0 / 2</b></div>
+</div>
+<div class="panel" id="left">
+  <h2 id="trName">Transporter Robot (TR)</h2><div id="trInfo" class="muted"></div>
+  <h2 id="brName">Builder Robot (BR)</h2><div id="brInfo" class="muted"></div>
+  <h2>Points</h2><div id="points"></div>
+  <h2>Violations</h2><div id="viol" class="muted">0</div>
+</div>
+<div class="panel" id="right">
+  <h2>Controls</h2>
+  <div><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> or arrows: drive</div>
+  <div><kbd>E</kbd> pick up &nbsp; <kbd>Q</kbd> place</div>
+  <div><kbd>Shift</kbd> slow, precise driving</div>
+  <div><kbd>R</kbd> retry &nbsp; <kbd>Tab</kbd> switch robot</div>
+  <div><kbd>M</kbd> BR automatic / manual</div>
+  <div><kbd>C</kbd> camera &nbsp; <kbd>L</kbd> labels</div>
+  <div class="muted">Drag to look around, scroll to zoom.</div>
+  <div class="btns">
+    <button id="bMode"></button><button id="bCam">Camera</button><button id="bNew">New match</button>
+  </div>
+</div>
+<div class="panel" id="msg" role="status"></div>
+<div class="panel" id="prompt"></div>
+<div id="touch"><div id="stick"><div id="knob"></div></div>
+  <div id="tbtn"><button data-k="KeyE">Pick up</button><button data-k="KeyQ">Place</button><button data-k="Tab">Switch</button><button data-k="KeyR">Retry</button></div></div>
+
+<div class="cover" id="startCover"><form class="card" id="setup">
+  <h1>Robocon 2027 match simulator</h1>
+  <p>Drive your Transporter Robot. Bring blocks up the ramp to the Transfer Area, and your Builder Robot turns them into towers. Two Complete Towers, one of them in a shared area, unlock the Mustika.</p>
+  <fieldset><legend>Team</legend>
+    <label><input type="radio" name="team" value="Red" checked> Red</label>
+    <label><input type="radio" name="team" value="Blue"> Blue</label></fieldset>
+  <fieldset><legend>Builder Robot</legend>
+    <label><input type="radio" name="br" value="auto" checked> Automatic, as rule 11.3 requires</label>
+    <label><input type="radio" name="br" value="manual"> I drive it (practice only)</label></fieldset>
+  <fieldset><legend>Referee</legend>
+    <label><input type="radio" name="ref" value="guide" checked> Guided: robots stop at forbidden lines</label>
+    <label><input type="radio" name="ref" value="strict"> Strict: crossing a line is a violation and a Forced Retry</label></fieldset>
+  <fieldset><legend>Clock</legend>
+    <label><input type="radio" name="clock" value="180" checked> 3-minute match</label>
+    <label><input type="radio" name="clock" value="0"> No time limit</label></fieldset>
+  <button class="go">Start match</button>
+</form></div>
+<div class="cover" id="endCover" style="display:none"><div class="card">
+  <h1 id="endTitle"></h1><div id="endBody"></div><button class="go" id="again">New match</button>
+</div></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+// Units are mm. X: 0 = red side, 11000 = blue side. Z: 0 = storage end, 11000 = start-zone end. Y = height.
+// Positions without a printed dimension were measured from rulebook Figures 2 and 3.
+const S = 1/1000;
+const FW = 11000, MID = FW/2;
+const L1H = 600, L2H = 900;
+const L1 = { x0: 2500, x1: 8500, z0: 2500, z1: 8500 };
+const L2 = { x0: 4000, x1: 7000, z0: 4000, z1: 7000 };
+const RAMP_Z0 = 2800, RAMP_Z1 = 6300, TRANSFER_Z1 = 7300, STEP_D = 300, STEP_H = 150;
+const SIDE_W = 1000;
+const FENCE_H = 80, FENCE_T = 50;
+
+const C = {
+  groundRed: 0xf0d2d2, groundBlue: 0xaad2e6, shared: 0xf5f0c8,
+  red: 0xdf2222, blue: 0x3200ff, brown: 0x643e00, grey: 0xbebeb9, wall: 0x9a9a95,
+  l1Red: 0xebb4a0, l1Blue: 0x96d7dc, rampRed: 0xc8968c, rampBlue: 0x82b4c8,
+  transferRed: 0xf5aa3c, transferBlue: 0x3caaf5, green: 0x286432, ball: 0xffd91a
+};
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xd9d5cf);
+
+const camera = new THREE.PerspectiveCamera(40, innerWidth/innerHeight, 0.1, 100);
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.appendChild(renderer.domElement);
+
+const controls = new THREE.OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.08;
+controls.maxPolarAngle = Math.PI/2 - 0.01;
+
+scene.add(new THREE.AmbientLight(0xffffff, 0.62));
+const sun = new THREE.DirectionalLight(0xffffff, 0.45);
+sun.position.set(1, 14, 15);
+sun.target.position.set(5.5, 0, 5.5);
+sun.castShadow = true;
+Object.assign(sun.shadow.camera, { left: -9, right: 9, top: 9, bottom: -9, near: 1, far: 40 });
+sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.bias = -0.0005;
+scene.add(sun, sun.target);
+
+const blocksGroup = new THREE.Group(), labelsGroup = new THREE.Group();
+scene.add(blocksGroup, labelsGroup);
+
+// ---------- helpers ----------
+const edgeMat = new THREE.LineBasicMaterial({ color: 0x222222, transparent: true, opacity: 0.55 });
+
+function addMesh(geo, color, name, parent, edges) {
+  const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color, roughness: 0.85 }));
+  m.castShadow = m.receiveShadow = true;
+  m.userData.label = name;
+  if (edges) m.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo, 20), edgeMat));
+  (parent || scene).add(m);
+  return m;
+}
+function box(x0, x1, y0, y1, z0, z1, color, name, parent, edges = true) {
+  const m = addMesh(new THREE.BoxGeometry((x1-x0)*S, (y1-y0)*S, (z1-z0)*S), color, name, parent, edges);
+  m.position.set((x0+x1)/2*S, (y0+y1)/2*S, (z0+z1)/2*S);
+  return m;
+}
+// Painted zone: a thin layer lying on a surface at height y.
+function paint(x0, x1, z0, z1, y, color, name, layer = 1) {
+  const m = box(x0, x1, y, y + 5*layer, z0, z1, color, name);
+  m.castShadow = false;
+  return m;
+}
+// Runs f once per team; mx() mirrors an X range across the center line for blue.
+function bothTeams(f) {
+  f('Red', (a, b) => [a, b], true);
+  f('Blue', (a, b) => [FW-b, FW-a], false);
+}
+
+// ---------- ground ----------
+box(0, FW, -60, -1, 0, FW, C.brown, 'Game Field (11000 × 11000 mm)');
+box(0, MID, -1, 0, 0, FW, C.groundRed, 'Red Ground Area', null, false);
+box(MID, FW, -1, 0, 0, FW, C.groundBlue, 'Blue Ground Area', null, false);
+
+const T = 60;
+[[-T, FW+T, -T, 0], [-T, FW+T, FW, FW+T], [-T, 0, 0, FW], [FW, FW+T, 0, FW]]
+  .forEach(([a, b, c, d]) => box(a, b, -60, FENCE_H, c, d, C.brown, 'Game Field Boundary'));
+
+// ---------- shared areas on the ground ----------
+const MUSTIKA_Z = 1250, SKY_Z = 9775;
+paint(MID-500, MID+500, MUSTIKA_Z-500, MUSTIKA_Z+500, 0, C.shared, 'Mustika Shared Area (1000 × 1000 mm)');
+paint(MID-600, MID+600, SKY_Z-600, SKY_Z+600, 0, C.shared, 'Ground Shared Area (1200 × 1200 mm) — 12 Sky Blocks');
+paint(MID-100, MID+100, SKY_Z-100, SKY_Z+100, 0, C.brown, 'Center of the 5×5 grid (left empty)', 2);
+
+// ---------- center divider (stops at every shared area) ----------
+const fence = (z0, z1, y) => box(MID-FENCE_T/2, MID+FENCE_T/2, y, y+FENCE_H, z0, z1, C.brown, 'Center Divider Fence');
+fence(0, MUSTIKA_Z-500, 0);
+fence(MUSTIKA_Z+500, L1.z0, 0);
+fence(L1.z1, SKY_Z-600, 0);
+fence(SKY_Z+600, FW, 0);
+fence(L1.z0+750, L2.z0, L1H);
+fence(L2.z1, L1.z1-750, L1H);
+
+// ---------- Level 1 and Level 2 ----------
+box(L1.x0, L1.x1, 0, L1H-10, L1.z0, L1.z1, C.wall, 'L1 Side Wall (600 mm high)');
+box(L1.x0, MID, L1H-10, L1H, L1.z0, L1.z1, C.l1Red, 'Level 1 — Red side (600 mm above ground)', null, false);
+box(MID, L1.x1, L1H-10, L1H, L1.z0, L1.z1, C.l1Blue, 'Level 1 — Blue side (600 mm above ground)', null, false);
+box(L2.x0, L2.x1, L1H, L2H-10, L2.z0, L2.z1, C.wall, 'L2 Side Wall (300 mm high)');
+box(L2.x0, L2.x1, L2H-10, L2H, L2.z0, L2.z1, C.grey, 'Level 2 (3000 × 3000 mm, 900 mm above ground) — all shared');
+
+const spot = (x0, z0, y, name) => paint(x0, x0+500, z0, z0+500, y, C.green, name, 2);
+[[L1.z0, L1.z0+750, L1.z0], [L1.z1-750, L1.z1, L1.z1-500]].forEach(([z0, z1, sz]) => {
+  paint(MID-500, MID+500, z0, z1, L1H, C.shared, 'L1 Shared Area (1000 × 750 mm)');
+  spot(MID-250, sz, L1H, 'Building Spot — L1 Shared (500 × 500 mm)');
+});
+[L2.x0, L2.x1-500].forEach(x => [L2.z0, L2.z1-500].forEach(z =>
+  spot(x, z, L2H, 'Building Spot — L2 Shared (500 × 500 mm)')));
+
+// ---------- per-team elements ----------
+function ramp(x0, x1, color, name) {
+  const sh = new THREE.Shape();
+  sh.moveTo(RAMP_Z0*S, 0); sh.lineTo(RAMP_Z1*S, 0); sh.lineTo(RAMP_Z1*S, L1H*S); sh.closePath();
+  const geo = new THREE.ExtrudeGeometry(sh, { depth: (x1-x0)*S, bevelEnabled: false });
+  geo.rotateY(-Math.PI/2);
+  addMesh(geo, color, name, null, true).position.x = x1*S;
+}
+
+bothTeams((team, mx, isRed) => {
+  const main = isRed ? C.red : C.blue, side = isRed ? C.rampRed : C.rampBlue;
+  const pad = (a, b, z0, z1, y, color, name, layer) => paint(...mx(a, b), z0, z1, y, color, name, layer);
+
+  pad(0, 700, FW-700, FW, 0, main, `${team} Start / Retry Zone (700 × 700 mm)`);
+  pad(800, 1500, FW-700, FW, 0, main, `${team} Start / Retry Zone (700 × 700 mm)`);
+  pad(0, 2000, 0, 1000, 0, main, `${team} Storage Area (2000 × 1000 mm) — 20 Earth Blocks`);
+
+  // Ramp -> Transfer Area -> stairs, in one line along the outer side of L1
+  const [sx0, sx1] = mx(L1.x0 - SIDE_W, L1.x0);
+  ramp(sx0, sx1, side, `${team} Ramp (3500 mm long, rises 600 mm)`);
+  box(sx0, sx1, 0, L1H, RAMP_Z1, TRANSFER_Z1, side, `${team} Transfer Area platform`);
+  paint(sx0, sx1, RAMP_Z1, TRANSFER_Z1, L1H, isRed ? C.transferRed : C.transferBlue,
+    `${team} Transfer Area (1000 × 1000 mm) — TR hands blocks to BR here`);
+  for (let i = 0; i < 3; i++) {
+    const h = L1H - (i+1)*STEP_H, z = TRANSFER_Z1 + i*STEP_D;
+    box(sx0, sx1, 0, h, z, z+STEP_D, side, `${team} L1 Stairs — tread at ${h} mm (300 × 1000 × 150 mm step)`);
+  }
+
+  // One step up to L2, in the middle of L2's outer side
+  box(...mx(L2.x0-300, L2.x0), L1H, L1H+150, MID-500, MID+500, isRed ? C.l1Red : C.l1Blue,
+    `${team} L2 Stairs (300 × 1000 × 150 mm)`);
+
+  [L1.z0, L1.z1-500].forEach(z => spot(mx(L1.x0, L1.x0+500)[0], z, L1H,
+    `Building Spot — L1 ${team} exclusive (500 × 500 mm)`));
+  pad(3300, 4000, L1.z0, L1.z0+700, L1H, main, `${team} L1 Retry Zone (700 × 700 mm)`);
+
+  // Perimeter barrier, open only at the Transfer Area
+  const bx = mx(L1.x0, L1.x0+FENCE_T), y = [L1H, L1H+FENCE_H], n = 'L1 Perimeter Barrier';
+  box(...bx, ...y, L1.z0, RAMP_Z1, C.brown, n);
+  box(...bx, ...y, TRANSFER_Z1, L1.z1, C.brown, n);
+
+});
+box(L1.x0, L1.x1, L1H, L1H+FENCE_H, L1.z0, L1.z0+FENCE_T, C.brown, 'L1 Perimeter Barrier');
+box(L1.x0, L1.x1, L1H, L1H+FENCE_H, L1.z1-FENCE_T, L1.z1, C.brown, 'L1 Perimeter Barrier');
+
+// ---------- pillars (Ø270, receptacle Ø180 × 100 deep) ----------
+function pillar(z, y, h, name) {
+  const pts = [[0, 0], [135, 0], [135, h], [90, h], [90, h-100], [0, h-100]].map(([r, v]) => new THREE.Vector2(r*S, v*S));
+  const m = addMesh(new THREE.LatheGeometry(pts, 48), C.brown, name);
+  m.material.side = THREE.DoubleSide;
+  m.position.set(MID*S, y*S, z*S);
+}
+pillar(MUSTIKA_Z, 0, 500, 'Mustika Pillar (Ø270 mm, 500 mm high)');
+pillar(MID, L2H, 800, 'Central Pillar (Ø270 mm, 800 mm high) — Mustika goes here');
+// ---------- Sky Blocks, rulebook Figure 4 (first row = storage end) ----------
+// 2 letters = colors of the two halves; '|' split runs left/right, '-' split runs back/front
+const SKY = [
+  ['-RB', null, '-RB', null, '-BR'],
+  [null, '|BR', null, '|RB', null],
+  ['-BR', null, null, null, '-RB'],
+  [null, '|RB', null, '|BR', null],
+  ['-RB', null, '-BR', null, '-BR']
+];
+
+// ==================== MATCH STATE ====================
+const $ = id => document.getElementById(id);
+const V3 = (x, y, z) => new THREE.Vector3(x*S, y*S, z*S);
+const REACH = 950, MIN_REACH = 480, FRONT = 500, ACTION_TIME = 0.45, RETRY_TIME = 2;
+const cfg = { team: 'Red', br: 'auto', ref: 'guide', clock: 180 };
+// U converts red-side X into the X of the chosen team (it is its own inverse).
+const U = x => cfg.team === 'Red' ? x : FW - x;
+let playing = false, timeLeft = 180, elapsed = 0, active = 'TR', follow = true;
+let objs = [], spots = [], slots = [], mustika = null, enshrined = false, mandateDone = false;
+let delivered = 0, violations = 0, walls = {}, grid = null;
+
+// ==================== TERRAIN ====================
+function heightAt(x, z) {
+  if (x >= L2.x0 && x <= L2.x1 && z >= L2.z0 && z <= L2.z1) return L2H;
+  if (x > L1.x0 && x < L1.x1 && z > L1.z0 && z < L1.z1)
+    return z > MID-500 && z < MID+500 && x > L2.x0-300 && x < L2.x1+300 ? L1H+STEP_H : L1H;
+  const u = Math.min(x, FW-x);
+  if (u < L1.x0-SIDE_W || u > L1.x0 || z < RAMP_Z0) return 0;
+  if (z < RAMP_Z1) return (z-RAMP_Z0)/(RAMP_Z1-RAMP_Z0)*L1H;
+  if (z <= TRANSFER_Z1) return L1H;
+  return z < 8200 ? L1H - Math.ceil((z-TRANSFER_Z1)/STEP_D)*STEP_H : 0;
+}
+const inColumn = r => { const u = U(r.x); return u > 1500 && u < 2500 && r.z > RAMP_Z0 && r.z < 8200; };
+const onL2 = r => r.x > L2.x0 && r.x < L2.x1 && r.z > L2.z0 && r.z < L2.z1;
+const onL1 = r => { const u = U(r.x); return u > L1.x0 + r.R && u < L1.x1 && r.z > L1.z0 && r.z < L1.z1; };
+
+// Walls are line segments [x0, z0, x1, z1]. "rule" ones are lines a robot may not cross but physically could.
+function buildWalls() {
+  const s = (a, b, c, d) => [U(a), b, U(c), d];
+  const edge = [s(0,0,FW,0), s(0,FW,FW,FW), s(0,0,0,FW), s(FW,0,FW,FW)];
+  const common = [
+    s(2500,2500,8500,2500), s(2500,8500,8500,8500), s(2500,2500,2500,6300), s(2500,7300,2500,8500), s(8500,2500,8500,8500),
+    s(1500,2800,1500,8200), s(9500,2800,9500,8200), s(8500,2800,9500,2800), s(8500,8200,9500,8200),
+    s(MID,0,MID,750), s(MID,1750,MID,2500), s(MID,8500,MID,9175), s(MID,10375,MID,FW)];
+  const oppBox = (u1, z0, z1) => [s(u1,z0,u1,z1), s(MID,z0,u1,z0), s(MID,z1,u1,z1)];
+  walls = {
+    TR: { edge, solid: [...common, s(1500,8200,2500,8200), s(1500,7300,2500,7300)],
+      rule: [Object.assign(s(2500,6300,2500,7300), { why: 'TR may not enter Level 1 beyond the Transfer Area (rule 6.2.1)' }),
+        ...[...oppBox(MID+500,750,1750), ...oppBox(MID+600,9175,10375)].map(w => Object.assign(w, { why: 'Robot entered the opponent\u2019s territory (rule 6.2.2)' }))] },
+    BR: { edge, solid: [...common, s(1500,2800,2500,2800), s(1500,6300,2500,6300), s(MID,750,MID,1750), s(MID,9175,MID,10375),
+        s(MID,3250,MID,4000), s(MID,7000,MID,7750),
+        s(4000,4000,7000,4000), s(4000,7000,7000,7000), s(7000,4000,7000,7000), s(4000,4000,4000,5000), s(4000,6000,4000,7000),
+        s(3700,5000,4000,5000), s(3700,6000,4000,6000)],
+      rule: [...oppBox(MID+500,2500,3250), ...oppBox(MID+500,7750,8500)].map(w => Object.assign(w, { why: 'Robot entered the opponent\u2019s territory (rule 6.2.2)' })) }
+  };
+}
+function segPush(x, z, R, w) {
+  const dx = w[2]-w[0], dz = w[3]-w[1];
+  const t = Math.max(0, Math.min(1, ((x-w[0])*dx + (z-w[1])*dz)/(dx*dx+dz*dz)));
+  const px = x-(w[0]+t*dx), pz = z-(w[1]+t*dz), d = Math.hypot(px, pz);
+  return d >= R || d < 1e-6 ? null : [px/d*(R-d), pz/d*(R-d), R-d];
+}
+
+// ==================== OBJECTS ====================
+const SIZE = { earth: 350, sky: 200, mustika: 210 };
+const RAD = { earth: 190, sky: 115 };
+const NAME = { earth: 'Earth Block', sky: 'Sky Block', mustika: 'Mustika' };
+function cube(size, d, color, parent, z) {
+  const geo = new THREE.BoxGeometry(size*S, size*S, d*S);
+  const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color, roughness: 0.7 }));
+  m.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo), edgeMat));
+  m.position.z = z*S; m.castShadow = m.receiveShadow = true;
+  parent.add(m);
+}
+function makeObj(type, x, y, z, rotY, team) {
+  const g = new THREE.Group();
+  if (type === 'earth') cube(350, 350, team === 'Red' ? C.red : C.blue, g, 0);
+  else if (type === 'sky') { cube(192, 96, C.red, g, -48); cube(192, 96, C.blue, g, 48); }
+  else {
+    const m = new THREE.Mesh(new THREE.SphereGeometry(105*S, 32, 24), new THREE.MeshStandardMaterial({ color: C.ball, roughness: 0.5 }));
+    m.castShadow = true; g.add(m);
+    for (const a of [0, Math.PI/2]) {
+      const band = new THREE.Mesh(new THREE.TorusGeometry(103*S, 7*S, 8, 40), new THREE.MeshStandardMaterial({ color: 0x1b4fa0 }));
+      band.rotation.y = a; g.add(band);
+    }
+  }
+  const o = { type, team, g, pos: V3(x, y, z), quat: new THREE.Quaternion().setFromEuler(new THREE.Euler(0, rotY || 0, 0)), t: 1, where: 'field', home: [x, y, z] };
+  g.position.copy(o.pos); g.quaternion.copy(o.quat);
+  blocksGroup.add(g);
+  return o;
+}
+function moveObj(o, x, y, z, quat) {
+  o.from = o.g.position.clone(); o.fromQ = o.g.quaternion.clone(); o.t = 0;
+  if (x !== undefined) o.pos = V3(x, y, z);
+  if (quat) o.quat = quat;
+}
+const ox = o => o.pos.x/S, oz = o => o.pos.z/S;
+
+function resetObjects() {
+  blocksGroup.clear(); objs = [];
+  for (const team of ['Red', 'Blue'])
+    for (let c = 0; c < 5; c++) for (let r = 0; r < 2; r++) for (let h = 0; h < 2; h++) {
+      const x = 260 + c*370, o = makeObj('earth', team === 'Red' ? x : FW-x, 5+175+h*350, 315+r*370, 0, team);
+      o.col = `${team}${c}${r}`; o.h = h; objs.push(o);
+    }
+  const ROT = { '-RB': 0, '-BR': Math.PI, '|RB': Math.PI/2, '|BR': -Math.PI/2 };
+  SKY.forEach((row, r) => row.forEach((k, c) => { if (k) objs.push(makeObj('sky', MID-400+c*200, 105, SKY_Z-400+r*200, ROT[k])); }));
+  mustika = makeObj('mustika', MID, 554, MUSTIKA_Z); objs.push(mustika);
+  slots = [[2225,7000],[2225,6600],[1775,7000],[1775,6600]].map(([u, z]) => ({ x: U(u), z, stack: [] }));
+  const sp = (u, z, level, shared, name) => ({ x: U(u), z, y: level === 2 ? L2H : L1H, level, shared, name, stack: [] });
+  // Listed in the order the automatic BR prefers them.
+  spots = [
+    sp(4250,6750,2,true,'L2 front, own side'), sp(4250,4250,2,true,'L2 back, own side'),
+    sp(6750,6750,2,true,'L2 front, far side'), sp(6750,4250,2,true,'L2 back, far side'),
+    sp(2750,8250,1,false,'L1 front corner'), sp(MID,8250,1,true,'L1 Shared front'),
+    sp(2750,2750,1,false,'L1 back corner'), sp(MID,2750,1,true,'L1 Shared back')];
+}
+const need = n => n < 2 ? 'earth' : n === 2 ? 'sky' : null;
+const isTop = o => o.col === undefined || !objs.some(p => p.where === 'field' && p.col === o.col && p.h > o.h);
+
+// ==================== ROBOT MODELS ====================
+// Built in mm, facing +Z. Both fit the 700 x 700 x 700 mm start box (rule 11.4).
+const mat = (color, rough = 0.35, metal = 0.1) => new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal });
+const glow = new THREE.MeshBasicMaterial({ color: 0xbfefff });
+function part(parent, geo, m, x, y, z, sx = 1, sy = 1, sz = 1) {
+  const p = new THREE.Mesh(geo, m);
+  p.position.set(x, y, z); p.scale.set(sx, sy, sz);
+  p.castShadow = true; parent.add(p);
+  return p;
+}
+const sph = (r, ...a) => new THREE.SphereGeometry(r, 32, 24, ...a), cyl = (a, b, h, n = 24) => new THREE.CylinderGeometry(a, b, h, n);
+const wheelGeo = (r, w) => cyl(r, r, w, 32).rotateZ(Math.PI/2);
+
+// Telescopic arm: a black rod with a white gauntlet, stretched from shoulder to hand.
+function makeArm(parent, m, r) {
+  const g = new THREE.Group(); parent.add(g);
+  const rod = part(g, cyl(r*0.6, r*0.6, 1).rotateX(Math.PI/2), m.black, 0, 0, 0.5);
+  const cuff = part(g, cyl(r, r*1.3, 1).rotateX(Math.PI/2), m.white, 0, 0, 0);
+  const ring = part(g, cyl(r*1.4, r*1.4, 1).rotateX(Math.PI/2), m.team, 0, 0, 0);
+  const hand = part(g, sph(r), m.black, 0, 0, 0);
+  return (sh, to) => {
+    const v = new THREE.Vector3().subVectors(to, sh), L = v.length();
+    g.position.copy(sh); g.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), v.normalize());
+    rod.scale.z = L; rod.position.z = L/2;
+    const c = Math.min(110, L*0.5);
+    cuff.scale.z = c; cuff.position.z = L - c/2 - 25; ring.scale.z = 14; ring.position.z = L - c - 25; hand.position.z = L;
+  };
+}
+function emblem(parent, m, y, z, k) {
+  part(parent, new THREE.OctahedronGeometry(k), m.team, 0, y, z, 0.7, 1, 0.25);
+  part(parent, new THREE.OctahedronGeometry(k*0.5), m.white, 0, y, z+k*0.18, 0.7, 1, 0.25);
+}
+function palette(team) {
+  return { white: mat(0xf4f5f7), black: mat(0x17181c, 0.4, 0.3), visor: mat(0x050609, 0.1, 0.4), team: mat(team === 'Red' ? 0xd81f26 : 0x1f6fe0) };
+}
+function buildTR(team) {
+  const m = palette(team), root = new THREE.Group(), body = new THREE.Group(); root.add(body);
+  const wheels = [-1, 1].map(s => {
+    const w = new THREE.Group(); w.position.set(s*262, 150, 0); root.add(w);
+    part(w, wheelGeo(150, 84), m.black, 0, 0, 0);
+    part(w, wheelGeo(98, 92), m.white, 0, 0, 0);
+    part(w, wheelGeo(40, 100), m.team, 0, 0, 0);
+    for (let i = 0; i < 3; i++) part(w, new THREE.BoxGeometry(96, 190, 22), m.team, 0, 0, 0).rotation.x = i*Math.PI/3;
+    return w;
+  });
+  part(root, wheelGeo(35, 460), m.black, 0, 150, 0);
+  part(body, cyl(125, 95, 110), m.black, 0, 175, 0);
+  part(body, cyl(96, 100, 14), m.team, 0, 226, 0, 1.12, 1, 1.12);
+  part(body, cyl(165, 112, 165), m.white, 0, 312, 0, 1, 1, 0.85);
+  emblem(body, m, 325, 126, 42);
+  part(body, cyl(55, 70, 40), m.black, 0, 405, 0);
+  part(body, sph(178), m.white, 0, 522, 0, 1.2, 0.92, 1.05);
+  part(body, sph(180, 0, Math.PI*2, 0, 0.95), m.black, 0, 523, 0, 1.2, 0.925, 1.05);
+  part(body, sph(140), m.team, 0, 508, 62, 1.18, 0.74, 1);
+  part(body, sph(140), m.visor, 0, 508, 72, 1.12, 0.67, 1);
+  for (const s of [-1, 1]) {
+    const band = part(body, new THREE.TorusGeometry(176, 15, 10, 40, Math.PI), s < 0 ? m.white : m.team, 0, 524, 0, 1, 0.93, 1);
+    band.rotation.y = Math.PI/2 + s*0.55;
+    const eye = part(body, new THREE.TorusGeometry(24, 7, 8, 20, Math.PI), glow, s*58, 508, 204); eye.rotation.y = s*0.3;
+    part(body, wheelGeo(58, 30), m.black, s*214, 515, 0);
+    part(body, wheelGeo(38, 40), m.team, s*216, 515, 0);
+    part(body, sph(52), m.black, s*178, 372, 0);
+  }
+  const arms = [-1, 1].map(s => ({ s, set: makeArm(root, m, 34), sh: new THREE.Vector3(s*185, 370, 10), rest: new THREE.Vector3(s*215, 225, 165) }));
+  return { root, body, wheels, arms, rise: 0 };
+}
+function buildBR(team) {
+  const m = palette(team), root = new THREE.Group(), body = new THREE.Group(); root.add(body);
+  const legs = [-1, 1].map(s => {
+    const g = new THREE.Group(); g.position.set(s*78, 330, 0); root.add(g);
+    part(g, cyl(46, 38, 150), m.black, 0, -70, 0);
+    part(g, cyl(50, 42, 95), m.white, s*8, -55, 8);
+    part(g, wheelGeo(38, 92), m.team, 0, -150, 4);
+    part(g, cyl(42, 62, 130), m.white, 0, -225, 0);
+    part(g, cyl(63, 63, 12), m.team, 0, -286, 0);
+    part(g, new THREE.BoxGeometry(108, 44, 200), m.white, 0, -308, 28);
+    part(g, new THREE.BoxGeometry(112, 14, 206), m.black, 0, -323, 28);
+    return g;
+  });
+  const lift = part(root, cyl(40, 40, 1), m.black, 0, 330, 0);
+  part(body, cyl(92, 100, 55), m.white, 0, 338, 0, 1.15, 1, 0.8);
+  part(body, new THREE.BoxGeometry(84, 165, 10), m.team, 0, 272, 86);
+  for (let i = 0; i < 3; i++) part(body, new THREE.OctahedronGeometry(20), m.white, 0, 322-i*46, 92, 1, 1, 0.3);
+  part(body, cyl(66, 72, 60), m.black, 0, 392, 0);
+  part(body, cyl(145, 78, 115), m.white, 0, 472, 0, 1, 1, 0.68);
+  part(body, cyl(110, 145, 22), m.white, 0, 540, 0, 1, 1, 0.68);
+  emblem(body, m, 482, 92, 40);
+  part(body, cyl(30, 34, 40), m.black, 0, 565, 0);
+  part(body, sph(72), m.white, 0, 622, 0, 1.05, 0.98, 1.08);
+  part(body, sph(74, 0, Math.PI*2, 0, 1.0), m.black, 0, 621, -2, 1.05, 0.98, 1.08);
+  part(body, sph(58), m.visor, 0, 610, 32, 1.05, 0.85, 0.95);
+  for (const a of [-0.42, 0, 0.42]) {
+    const c = part(body, new THREE.TorusGeometry(73, a ? 5 : 9, 8, 32, Math.PI), m.team, 0, 621, 0, 1.05, 0.93, 1.05); c.rotation.y = Math.PI/2 + a;
+  }
+  for (const s of [-1, 1]) {
+    part(body, sph(10), glow, s*24, 612, 84);
+    part(body, wheelGeo(27, 18), m.team, s*78, 615, 0);
+    part(body, sph(56), m.team, s*178, 512, 0, 1, 0.95, 1);
+    part(body, sph(58), m.white, s*184, 500, 0, 1, 0.75, 1);
+  }
+  const arms = [-1, 1].map(s => ({ s, set: makeArm(root, m, 32), sh: new THREE.Vector3(s*190, 495, 0), rest: new THREE.Vector3(s*225, 270, 60) }));
+  return { root, body, legs, lift, arms, rise: 0 };
+}
+
+// ==================== ROBOTS ====================
+const bots = {};
+function makeBot(kind) {
+  const model = kind === 'TR' ? buildTR(cfg.team) : buildBR(cfg.team);
+  model.root.scale.setScalar(S*0.98); // keeps both under the 700 mm start height
+  model.root.rotation.order = 'YXZ';
+  scene.add(model.root);
+  const ring = new THREE.Mesh(new THREE.RingGeometry(360*S, 400*S, 48).rotateX(-Math.PI/2), new THREE.MeshBasicMaterial({ color: 0xffb400, transparent: true, opacity: 0.9 }));
+  scene.add(ring);
+  return { kind, model, ring, R: kind === 'TR' ? 320 : 280, speed: kind === 'TR' ? 1800 : 1300, max: kind === 'TR' ? 3 : 2,
+    holdY: kind === 'TR' ? 120 : 350, x: 0, z: 0, y: 0, a: Math.PI, v: 0, walk: 0, held: [], busy: 0, reachObj: null, beenL1: false, status: '' };
+}
+function home(r) {
+  const l1 = r.kind === 'BR' && r.beenL1;
+  r.x = U(l1 ? 3650 : r.kind === 'TR' ? 350 : 1150); r.z = l1 ? 2850 : FW-350;
+  r.a = l1 ? 0 : Math.PI; r.y = heightAt(r.x, r.z); r.v = 0; r.path = null;
+  return l1 ? 'L1 Retry Zone' : 'Start Zone';
+}
+const other = r => r.kind === 'TR' ? bots.BR : bots.TR;
+const front = (r, a = r.a, d = FRONT) => [r.x + Math.sin(a)*d, r.z + Math.cos(a)*d];
+
+function obstacles(r) {
+  const list = [[MID, MUSTIKA_Z, 140], [MID, MID, 140]];
+  for (const o of objs) if (o.where !== 'held' && RAD[o.type]) list.push([ox(o), oz(o), RAD[o.type]]);
+  const b = other(r); list.push([b.x, b.z, b.R]);
+  return list;
+}
+// Pushes the robot out of everything it overlaps; returns what overlap is left.
+function resolve(r, p, a, obs) {
+  const w = walls[r.kind], guide = cfg.ref === 'guide';
+  const bodyWalls = [...w.edge, ...w.solid, ...(guide ? w.rule : [])];
+  const loadWalls = r.held.length ? [...(r.kind === 'TR' ? w.solid : []), ...(guide ? w.rule : [])] : [];
+  let left = 0;
+  for (let i = 0; i < 5; i++) {
+    left = 0;
+    const push = h => { if (h) { p[0] += h[0]; p[1] += h[1]; left = Math.max(left, h[2]); } };
+    for (const s of bodyWalls) push(segPush(p[0], p[1], r.R, s));
+    for (const s of loadWalls) push(segPush(p[0]+Math.sin(a)*FRONT, p[1]+Math.cos(a)*FRONT, 190, s));
+    for (const [x, z, R] of obs) {
+      const dx = p[0]-x, dz = p[1]-z, d = Math.hypot(dx, dz) || 1, o = r.R+R-d;
+      if (o > 0) push([dx/d*o, dz/d*o, o]);
+    }
+    if (left < 1) break;
+  }
+  return left;
+}
+const wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
+function drive(r, dx, dz, dt, slow, faceA) {
+  const moving = dx || dz, want = faceA !== undefined ? faceA : moving ? Math.atan2(dx, dz) : r.a;
+  const goal = moving ? r.speed*(slow ? 0.35 : 1) : 0;
+  r.v += Math.max(-7000*dt, Math.min(5000*dt, goal-r.v));
+  if (moving) { const n = Math.hypot(dx, dz); r.dx = dx/n; r.dz = dz/n; }
+  const na = r.a + Math.max(-6*dt, Math.min(6*dt, wrap(want-r.a)));
+  const step = r.v*dt, target = [r.x+(r.dx||0)*step, r.z+(r.dz||0)*step], obs = obstacles(r);
+  const old = resolve(r, [r.x, r.z], r.a, obs), ok = l => l < Math.max(2, old+0.01);
+  let p = target.slice();
+  // Do not let the load, swinging against a wall, shove the robot backwards.
+  const swing = ok(resolve(r, p, na, obs)) && (!moving || (p[0]-r.x)*r.dx + (p[1]-r.z)*r.dz > -1);
+  if (swing) r.a = na;
+  else { p = target.slice(); if (!ok(resolve(r, p, r.a, obs))) p = [r.x, r.z]; }
+  r.walk += Math.hypot(p[0]-r.x, p[1]-r.z);
+  r.x = p[0]; r.z = p[1];
+  if (cfg.ref === 'strict') {
+    for (const s of walls[r.kind].rule) {
+      const h = segPush(r.x, r.z, r.R, s), l = r.held.length && segPush(...front(r), 190, s);
+      if ((h && h[2] > 15) || (l && l[2] > 15)) return violation(r, s.why);
+    }
+  }
+}
+
+// ==================== ACTIONS ====================
+const dist = (r, x, z) => Math.hypot(r.x-x, r.z-z);
+const inReach = (r, x, z) => { const d = dist(r, x, z); return d <= REACH && d >= MIN_REACH-150; };
+const nearFront = (r, list, xz) => { const [fx, fz] = front(r); return list.sort((a, b) => Math.hypot(xz(a)[0]-fx, xz(a)[1]-fz) - Math.hypot(xz(b)[0]-fx, xz(b)[1]-fz))[0]; };
+const slotTop = s => s.stack[s.stack.length-1];
+
+function pickTarget(r) {
+  let list;
+  if (r.kind === 'TR') list = objs.filter(o => o.where === 'field' && (o.type !== 'earth' || o.team === cfg.team) && isTop(o));
+  else list = slots.map(slotTop).filter(Boolean);
+  return nearFront(r, list.filter(o => inReach(r, ox(o), oz(o))), o => [ox(o), oz(o)]);
+}
+function pickProblem(r, o) {
+  if (r.held.some(h => h.type === 'mustika')) return 'The robot is already carrying the Mustika.';
+  if (o.type === 'mustika') {
+    if (r.kind === 'TR' && !mandateDone) return 'The Mustika is locked until the Sanctuary Mandate is fulfilled (rule 4.5.1).';
+    if (r.held.length) return 'Put your blocks down before taking the Mustika.';
+  } else if (r.held.length >= r.max) return `${r.kind} may carry at most ${r.max} blocks (rule 4.4.2).`;
+  return null;
+}
+function pick(r, o = pickTarget(r)) {
+  if (!o) return say(r.kind === 'TR' ? 'Nothing to pick up here. Get closer to a block.' : 'BR may only take objects from the Transfer Area (rule 6.3).');
+  const bad = pickProblem(r, o);
+  if (bad) { if (o.type === 'mustika' && !mandateDone && cfg.ref === 'strict') violation(r, bad); else say(bad); return; }
+  const s = slots.find(q => q.stack.includes(o)); if (s) s.stack.pop();
+  moveObj(o); o.where = 'held'; delete o.col;
+  r.held.push(o); r.held.sort((a, b) => SIZE[b.type]-SIZE[a.type]);
+  act(r, o);
+}
+function act(r, o) { r.busy = ACTION_TIME; r.reachObj = o; r.faceTo = Math.atan2(ox(o)-r.x, oz(o)-r.z); }
+
+// Finds where the robot could put something down now: { o, x, y, z, go }
+function placeTarget(r) {
+  const last = r.held[r.held.length-1];
+  if (!last) return null;
+  if (r.kind === 'TR') {
+    if (!inColumn(r) || heightAt(r.x, r.z) < 200) return null;
+    const free = slots.filter(s => inReach(r, s.x, s.z) && dist(r, s.x, s.z) > r.R+170 && (!s.stack.length || (s.stack.length < 2 && slotTop(s).type === 'earth' && last.type !== 'mustika')));
+    const s = free.sort((a, b) => a.stack.length-b.stack.length)[0];
+    return s && { o: last, slot: s, x: s.x, z: s.z, y: L1H+10+s.stack.length*350+SIZE[last.type]/2 };
+  }
+  if (last.type === 'mustika') return onL2(r) && inReach(r, MID, MID) ? { o: last, pillar: true, x: MID, z: MID, y: L2H+854 } : null;
+  const can = spots.filter(s => inReach(r, s.x, s.z) && spotItem(r, s));
+  const s = nearFront(r, can, q => [q.x, q.z]);
+  return s && spotPlace(r, s);
+}
+const spotItem = (r, s) => { const n = need(s.stack.length); return n === 'sky' && s.level === 2 && !onL2(r) ? null : r.held.find(h => h.type === n); };
+const spotPlace = (r, s) => { const o = spotItem(r, s); return o && { o, spot: s, x: s.x, z: s.z, y: s.y+10+s.stack.length*350+SIZE[o.type]/2 }; };
+
+function placeHelp(r) {
+  if (!r.held.length) return `${r.kind} is not carrying anything.`;
+  if (r.kind === 'TR') return inColumn(r) ? 'Drive further up. Blocks must go inside the Transfer Area.' : 'TR must climb the ramp first. It cannot place while touching the Ground Area (rule 3.4.5).';
+  if (r.held[0].type === 'mustika') return 'Take the Mustika to the Central Pillar on Level 2.';
+  const s = spots.find(q => inReach(r, q.x, q.z));
+  if (!s) return 'Get closer to a green Building Spot.';
+  const n = need(s.stack.length);
+  if (!n) return 'This tower is already complete.';
+  if (n === 'sky' && s.level === 2 && !onL2(r)) return 'BR must stand on Level 2 to place a Sky Block there (rule 3.5.4).';
+  return `This tower needs ${n === 'earth' ? 'an Earth Block' : 'a Sky Block'} next. The order is Earth, Earth, Sky (rule 3.5.2).`;
+}
+function place(r, t = placeTarget(r)) {
+  if (!t) return say(placeHelp(r));
+  const o = t.o;
+  r.held.splice(r.held.indexOf(o), 1);
+  let q = new THREE.Quaternion();
+  if (o.type === 'sky') q.setFromEuler(new THREE.Euler(t.spot ? (cfg.team === 'Red' ? 1 : -1)*Math.PI/2 : 0, 0, 0));
+  moveObj(o, t.x, t.y, t.z, q);
+  if (t.slot) {
+    o.where = 'slot'; t.slot.stack.push(o);
+    if (o.type !== 'mustika') { if (!o.scored) { o.scored = true; delivered++; } say(`${NAME[o.type]} delivered: +5`); }
+    else say('Mustika is in the Transfer Area. BR takes it from here.');
+  } else if (t.pillar) { o.where = 'pillar'; enshrined = true; say('Mustika enshrined: +250!'); }
+  else {
+    o.where = 'spot'; t.spot.stack.push(o);
+    const pts = blockPoints(t.spot, t.spot.stack.length-1);
+    say(`${NAME[o.type]} on Level ${t.spot.level}: +${pts}${t.spot.stack.length === 3 ? '. Complete Tower!' : ''}`);
+    const m = towers();
+    if (!mandateDone && m.total >= 2 && m.shared >= 1) { mandateDone = true; say('Sanctuary Mandate fulfilled! TR can now fetch the Mustika.', false, 6); }
+  }
+  act(r, o);
+}
+const blockPoints = (s, i) => [10, 20, 40][i]*s.level;
+const towers = () => { const c = spots.filter(s => s.stack.length === 3); return { total: c.length, shared: c.filter(s => s.shared).length }; };
+function tally() {
+  const t = { transfer: delivered*5, l1: 0, l2: 0, mustika: enshrined ? 250 : 0 };
+  for (const s of spots) s.stack.forEach((_, i) => t['l'+s.level] += blockPoints(s, i));
+  t.total = t.transfer + t.l1 + t.l2 + t.mustika;
+  return t;
+}
+// Rule 5.3: held blocks may be kept, but the Mustika goes back to its pillar.
+function retry(r) {
+  const i = r.held.findIndex(h => h.type === 'mustika');
+  if (i >= 0) { const o = r.held.splice(i, 1)[0]; o.where = 'field'; moveObj(o, ...o.home, new THREE.Quaternion()); }
+  const where = home(r);
+  r.busy = RETRY_TIME; r.reachObj = null; r.faceTo = undefined;
+  return where;
+}
+function violation(r, why) { violations++; const w = retry(r); say(`Violation: ${why}. Forced Retry: ${r.kind} returns to the ${w}.`, true, 5); }
+
+// ==================== AUTOMATIC BUILDER ROBOT ====================
+const CELL = 100, N = FW/CELL + 1;
+function buildGrid() {
+  const w = walls.BR, all = [...w.edge, ...w.solid, ...w.rule];
+  grid = new Uint8Array(N*N);
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) grid[j*N+i] = all.some(s => segPush(i*CELL, j*CELL, bots.BR.R+5, s)) ? 0 : 1;
+}
+function findPath(r, goal) {
+  const obs = obstacles(r), clear = (x, z) => obs.every(o => Math.hypot(x-o[0], z-o[1]) > o[2]+r.R+5);
+  const okCell = k => grid[k] && clear(k%N*CELL, Math.floor(k/N)*CELL);
+  const ci = Math.round(r.x/CELL), cj = Math.round(r.z/CELL), prev = new Int32Array(N*N).fill(-1), q = [];
+  for (let d = 0; d < 4 && !q.length; d++) for (let j = -d; j <= d; j++) for (let i = -d; i <= d; i++) {
+    const a = ci+i, b = cj+j, k = b*N+a;
+    if (a >= 0 && b >= 0 && a < N && b < N && prev[k] < 0 && okCell(k)) { prev[k] = k; q.push(k); }
+  }
+  for (let h = 0; h < q.length; h++) {
+    const k = q[h], x = k%N, z = Math.floor(k/N);
+    if (goal(x*CELL, z*CELL)) {
+      const pts = [];
+      for (let c = k; ; c = prev[c]) { pts.unshift([c%N*CELL, Math.floor(c/N)*CELL]); if (prev[c] === c) break; }
+      return smooth(r, pts, okCell);
+    }
+    for (const [i, j] of [[1,0],[-1,0],[0,1],[0,-1],[1,1],[1,-1],[-1,1],[-1,-1]]) {
+      const n = (z+j)*N + x+i;
+      if (x+i < 0 || z+j < 0 || x+i >= N || z+j >= N || prev[n] >= 0 || !okCell(n)) continue;
+      prev[n] = k; q.push(n);
+    }
+  }
+  return null;
+}
+function smooth(r, pts, okCell) {
+  const see = (a, b) => {
+    const n = Math.ceil(Math.hypot(b[0]-a[0], b[1]-a[1])/40);
+    for (let i = 1; i < n; i++) if (!okCell(Math.round((a[1]+(b[1]-a[1])*i/n)/CELL)*N + Math.round((a[0]+(b[0]-a[0])*i/n)/CELL))) return false;
+    return true;
+  };
+  const out = []; let i = 0;
+  while (i < pts.length-1) { let j = pts.length-1; while (j > i+1 && !see(pts[i], pts[j])) j--; out.push(pts[j]); i = j; }
+  return out.length ? out : pts.slice(-1);
+}
+// Matches held or available block types to the towers that need them next.
+function assign(types) {
+  const n = spots.map(s => s.stack.length), rest = types.slice(), jobs = [];
+  for (let again = true; again;) {
+    again = false;
+    for (let i = 0; i < spots.length && !again; i++) {
+      const k = rest.indexOf(need(n[i]));
+      if (k >= 0) { jobs.push(spots[i]); n[i]++; rest.splice(k, 1); again = true; }
+    }
+  }
+  return { jobs, rest };
+}
+function decide(r) {
+  const at = (x, z) => (px, pz) => { const d = Math.hypot(px-x, pz-z); return d < 880 && d > MIN_REACH; };
+  const lvl2 = (px, pz) => onL2({ x: px, z: pz });
+  if (r.held.some(h => h.type === 'mustika'))
+    return { id: 'pillar', text: 'Taking the Mustika to the Central Pillar', goal: (x, z) => lvl2(x, z) && at(MID, MID)(x, z), run: () => { const t = placeTarget(r); if (t) place(r, t); } };
+  const top = slots.map(slotTop).filter(Boolean), types = r.held.map(h => h.type);
+  const ball = top.find(o => o.type === 'mustika');
+  const get = (o, text) => ({ id: 'get'+objs.indexOf(o), text, goal: (x, z) => at(ox(o), oz(o))(x, z), run: () => pick(r, o) });
+  if (ball && !r.held.length) return get(ball, 'Collecting the Mustika');
+  if (r.held.length < r.max && !ball) {
+    const base = assign(types).rest.length;
+    const o = top.filter(q => assign([...types, q.type]).rest.length <= base).sort((a, b) => dist(r, ox(a), oz(a)) - dist(r, ox(b), oz(b)))[0];
+    // Only top up while still next to the Transfer Area.
+    if (o && (!types.length || !assign(types).jobs.length || dist(r, ox(o), oz(o)) < 1600)) return get(o, `Collecting an ${NAME[o.type]}`.replace('an Sky', 'a Sky'));
+  }
+  const s = assign(types).jobs[0];
+  if (s) return { id: 'put'+spots.indexOf(s)+s.stack.length, text: `Building: ${s.name}`, goal: (x, z) => at(s.x, s.z)(x, z) && (s.level === 1 || lvl2(x, z)), run: () => { const t = spotPlace(r, s); if (t) place(r, t); } };
+  const wx = U(3200), wz = 6800;
+  return { id: 'wait', text: r.held.length ? 'Holding a block no tower needs yet' : 'Waiting for blocks in the Transfer Area', goal: (x, z) => Math.hypot(x-wx, z-wz) < 150, run: () => {} };
+}
+function autoBR(r, dt) {
+  const job = decide(r); r.status = job.text;
+  if (job.goal(r.x, r.z)) { r.path = null; drive(r, 0, 0, dt); if (r.v < 300) job.run(); return; }
+  r.replan = (r.replan || 0) - dt;
+  if (!r.path || !r.path.length || r.jobId !== job.id || r.replan <= 0) { r.path = findPath(r, job.goal); r.jobId = job.id; r.replan = 0.8; }
+  if (!r.path) { r.status = 'Path blocked, waiting'; return drive(r, 0, 0, dt); }
+  while (r.path.length > 1 && dist(r, ...r.path[0]) < 70) r.path.shift();
+  const [x, z] = r.path[0] || [r.x, r.z], d = dist(r, x, z);
+  if (d < 25) r.path.shift();
+  drive(r, d > 5 ? x-r.x : 0, d > 5 ? z-r.z : 0, dt, d < 130);
+}
+
+// ==================== INPUT ====================
+const keys = {}, stick = [0, 0];
+function command(code) {
+  if (!playing) return;
+  const r = bots[active];
+  if (code === 'KeyE' && !r.busy) pick(r);
+  if (code === 'KeyQ' && !r.busy) place(r);
+  if (code === 'KeyR') say(`Retry: ${r.kind} returns to the ${retry(r)}.`);
+  if (code === 'Tab') { if (cfg.br === 'auto') say('BR is automatic. Press M to drive it yourself.'); else active = active === 'TR' ? 'BR' : 'TR'; }
+  if (code === 'KeyM') setMode(cfg.br === 'auto' ? 'manual' : 'auto');
+  if (code === 'KeyC') setFollow(!follow);
+  if (code === 'KeyL') labelsGroup.visible = !labelsGroup.visible;
+}
+function setMode(m) {
+  cfg.br = m; active = m === 'manual' ? 'BR' : 'TR'; bots.BR.path = null;
+  $('bMode').textContent = m === 'auto' ? 'BR: automatic' : 'BR: manual';
+  say(m === 'auto' ? 'BR is automatic. You drive TR.' : 'You drive BR now. Tab switches robots. In a real match BR must be automatic (rule 11.3).');
+}
+addEventListener('keydown', e => {
+  if (!playing || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (['Tab', 'Space'].includes(e.code) || e.code.startsWith('Arrow')) e.preventDefault();
+  if (!e.repeat) { keys[e.code] = true; command(e.code); }
+});
+addEventListener('keyup', e => { keys[e.code] = false; });
+addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
+document.querySelectorAll('#tbtn button').forEach(b => b.addEventListener('click', () => command(b.dataset.k)));
+{
+  const el = $('stick'), move = e => {
+    const b = el.getBoundingClientRect(); let x = (e.clientX-b.left)/60-1, y = (e.clientY-b.top)/60-1;
+    const n = Math.max(1, Math.hypot(x, y)); x /= n; y /= n; stick[0] = x; stick[1] = -y;
+    $('knob').style.transform = `translate(${x*35}px, ${y*35}px)`;
+  }, end = () => { stick[0] = stick[1] = 0; $('knob').style.transform = ''; };
+  el.addEventListener('pointerdown', e => { el.setPointerCapture(e.pointerId); move(e); });
+  el.addEventListener('pointermove', e => { if (el.hasPointerCapture(e.pointerId)) move(e); });
+  el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
+}
+function inputDir() {
+  const f = (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0) + stick[1];
+  const s = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0) + stick[0];
+  if (Math.hypot(f, s) < 0.15) return [0, 0];
+  let vx = controls.target.x-camera.position.x, vz = controls.target.z-camera.position.z;
+  const n = Math.hypot(vx, vz) || 1; vx /= n; vz /= n;
+  return [vx*f - vz*s, vz*f + vx*s];
+}
+
+// ==================== SIMULATION STEP ====================
+function step(dt, dir = inputDir()) {
+  for (const r of [bots.TR, bots.BR]) {
+    if (r.busy) {
+      r.busy = Math.max(0, r.busy-dt); r.v = 0;
+      if (r.faceTo !== undefined) drive(r, 0, 0, dt, false, r.faceTo);
+      if (!r.busy) { r.reachObj = null; r.faceTo = undefined; }
+    } else if (r.kind === 'BR' && cfg.br === 'auto') autoBR(r, dt);
+    else if (r.kind === active) drive(r, dir[0], dir[1], dt, keys.ShiftLeft || keys.ShiftRight);
+    else drive(r, 0, 0, dt);
+    if (r.kind === 'BR' && onL1(r)) r.beenL1 = true;
+  }
+  elapsed += dt;
+  if (cfg.clock) { timeLeft -= dt; if (timeLeft <= 0) { timeLeft = 0; endMatch(); } }
+}
+
+// ==================== DRAWING ====================
+const hiPick = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1)), new THREE.LineBasicMaterial({ color: 0xffd000, depthTest: false }));
+const hiPlace = hiPick.clone(); hiPlace.material = new THREE.LineBasicMaterial({ color: 0x00c853, depthTest: false });
+scene.add(hiPick, hiPlace);
+const tmp = new THREE.Vector3();
+
+function drawBots(dt) {
+  for (const r of [bots.TR, bots.BR]) {
+    const m = r.model, h = heightAt(r.x, r.z);
+    r.y += (h-r.y)*Math.min(1, dt*14);
+    m.root.position.set(r.x*S, r.y*S, r.z*S); m.root.rotation.y = r.a;
+    if (r.kind === 'TR') {
+      const e = 130, [fx, fz] = front(r, r.a, e), [bx, bz] = front(r, r.a, -e);
+      const [lx, lz] = front(r, r.a+Math.PI/2, e), [qx, qz] = front(r, r.a-Math.PI/2, e);
+      const onRamp = inColumn(r) && r.z < RAMP_Z1, k = Math.min(1, dt*10);
+      m.root.rotation.x += ((onRamp ? -Math.atan((heightAt(fx, fz)-heightAt(bx, bz))/(2*e)) : 0) - m.root.rotation.x)*k;
+      m.root.rotation.z += ((onRamp ? Math.atan((heightAt(lx, lz)-heightAt(qx, qz))/(2*e)) : 0) - m.root.rotation.z)*k;
+      m.wheels.forEach(w => w.rotation.x = r.walk/150);
+    } else {
+      const sw = Math.min(1, r.v/900)*0.5*Math.sin(r.walk/110);
+      m.legs[0].rotation.x = sw; m.legs[1].rotation.x = -sw;
+    }
+    // Held stack
+    m.root.updateMatrixWorld();
+    let y = r.holdY;
+    for (const o of r.held) {
+      const s = SIZE[o.type];
+      if (o.type === 'mustika') y = r.kind === 'TR' ? 330 : 420;
+      o.pos.set(0, y+s/2, FRONT).applyMatrix4(m.root.matrixWorld);
+      o.quat = m.root.quaternion.clone(); y += s;
+    }
+  }
+  for (const o of objs) {
+    if (o.t < 1) {
+      o.t = Math.min(1, o.t + dt/ACTION_TIME);
+      const e = o.t*o.t*(3-2*o.t);
+      o.g.position.lerpVectors(o.from, o.pos, e); o.g.position.y += Math.sin(Math.PI*e)*0.12;
+      o.g.quaternion.copy(o.fromQ).slerp(o.quat, e);
+    } else if (o.where === 'held') { o.g.position.copy(o.pos); o.g.quaternion.copy(o.quat); }
+  }
+  for (const r of [bots.TR, bots.BR]) {
+    const m = r.model, hold = r.reachObj || r.held[0];
+    let rise = 0;
+    m.arms.forEach(a => {
+      const to = a.rest.clone();
+      if (hold) {
+        tmp.copy(hold.g.position); m.root.worldToLocal(tmp);
+        const w = hold.type === 'mustika' ? 95 : SIZE[hold.type]/2, d = Math.hypot(tmp.x, tmp.z) || 1;
+        to.set(tmp.x + a.s*tmp.z/d*w, tmp.y, tmp.z - a.s*tmp.x/d*w);
+        if (r.kind === 'BR') rise = Math.max(0, Math.min(330, tmp.y-560));
+      }
+      a.hand = a.hand || a.rest.clone();
+      a.hand.lerp(to, Math.min(1, dt*18));
+      a.set(tmp.copy(a.sh).setY(a.sh.y+m.rise), a.hand);
+    });
+    if (r.kind === 'BR') {
+      m.rise += (rise-m.rise)*Math.min(1, dt*10);
+      m.body.position.y = m.rise; m.lift.scale.y = Math.max(1, m.rise); m.lift.position.y = 330+m.rise/2;
+    }
+    r.ring.visible = playing && r.kind === active;
+    r.ring.position.set(r.x*S, (r.y+25)*S, r.z*S);
+    r.ring.rotation.x = r.kind === 'TR' && inColumn(r) && r.z < RAMP_Z1 ? -Math.atan(L1H/3500) : 0;
+  }
+  const r = bots[active], p = playing && !r.busy && pickTarget(r), t = playing && !r.busy && placeTarget(r);
+  hiPick.visible = !!p && !pickProblem(r, p); hiPlace.visible = !!t;
+  if (p) { hiPick.position.copy(p.g.position); hiPick.scale.setScalar((SIZE[p.type]+30)*S); }
+  if (t) { hiPlace.position.copy(V3(t.x, t.y, t.z)); hiPlace.scale.setScalar((SIZE[t.o.type]+20)*S); }
+  return { p, t };
+}
+
+// ==================== HUD ====================
+let msgTimer = 0;
+function say(text, bad = false, secs = 3) { $('msg').textContent = text; $('msg').className = 'panel'+(bad ? ' bad' : ''); $('msg').style.display = 'block'; msgTimer = secs; }
+const listHeld = r => r.held.length ? r.held.map(h => NAME[h.type]).join(', ') : 'nothing';
+const setHTML = (id, h) => { if ($(id).innerHTML !== h) $(id).innerHTML = h; };
+const rows = t => [['Transfer Area', t.transfer], ['Level 1 towers', t.l1], ['Level 2 towers', t.l2], ['Mustika', t.mustika]].map(([a, b]) => `<div class="row"><span>${a}</span><span>${b}</span></div>`).join('');
+function advice() {
+  const r = bots[active];
+  if (r.kind === 'BR') return r.held.length ? 'Carry it to a green Building Spot' : 'Take blocks from your Transfer Area';
+  if (r.held.length) return 'Drive up the ramp to your Transfer Area';
+  if (enshrined) return 'Mustika enshrined. Keep building until time runs out';
+  if (mandateDone && mustika.where === 'field') return 'Fetch the Mustika from its pillar at the back';
+  return 'Each tower needs 2 Earth Blocks (Storage Area) and 1 Sky Block (Ground Shared Area)';
+}
+function hud(p, t, dt) {
+  const s = Math.ceil(cfg.clock ? timeLeft : elapsed), k = tally(), m = towers(), r = bots[active];
+  $('time').textContent = `${Math.floor(s/60)}:${String(s%60).padStart(2, '0')}`;
+  $('score').textContent = k.total;
+  $('mandate').textContent = mandateDone ? 'Fulfilled' : `${Math.min(2, m.total)} / 2${m.total >= 2 && !m.shared ? ' (need 1 shared)' : ''}`;
+  $('mandate').className = mandateDone ? 'done' : '';
+  $('trName').className = active === 'TR' ? 'active' : ''; $('brName').className = active === 'BR' ? 'active' : '';
+  setHTML('trInfo', `Carrying ${listHeld(bots.TR)}<br>${bots.TR.held.filter(h => h.type !== 'mustika').length} of 3 blocks`);
+  setHTML('brInfo', `Carrying ${listHeld(bots.BR)}<br>${bots.BR.held.filter(h => h.type !== 'mustika').length} of 2 blocks<br>${cfg.br === 'auto' ? bots.BR.status : 'You are driving'}`);
+  setHTML('points', rows(k)); $('viol').textContent = violations;
+  const can = [];
+  if (p && !pickProblem(r, p)) can.push(`<kbd>E</kbd> pick up ${NAME[p.type]}`);
+  if (t) can.push(`<kbd>Q</kbd> place ${NAME[t.o.type]}`);
+  setHTML('prompt', can.join(' &nbsp; ') || advice());
+  if (msgTimer > 0 && (msgTimer -= dt) <= 0) $('msg').style.display = 'none';
+}
+function label(text, x, y, z) {
+  const cv = document.createElement('canvas'), ctx = cv.getContext('2d'), font = '600 40px Segoe UI, system-ui, sans-serif';
+  ctx.font = font; cv.width = Math.ceil(ctx.measureText(text).width)+30; cv.height = 60;
+  ctx.font = font; ctx.fillStyle = 'rgba(25,27,34,0.8)'; ctx.fillRect(0, 0, cv.width, 60);
+  ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(text, cv.width/2, 32);
+  const tex = new THREE.CanvasTexture(cv); tex.minFilter = THREE.LinearFilter;
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex }));
+  sp.position.copy(V3(x, y, z)); sp.scale.set(0.2*cv.width/60, 0.2, 1); labelsGroup.add(sp);
+}
+
+// ==================== MATCH FLOW ====================
+function setFollow(f) {
+  follow = f;
+  const r = bots[active];
+  if (f) { controls.target.set(r.x*S, r.y*S+0.4, r.z*S); camera.position.set(r.x*S, r.y*S+4.6, r.z*S+6.2); }
+  else { controls.target.set(5.5, 0.3, 5.5); camera.position.set(5.5, 14.5, 17.5); }
+}
+function setup() {
+  document.documentElement.style.setProperty('--team', cfg.team === 'Red' ? '#df2222' : '#3a4dff');
+  $('teamName').textContent = `${cfg.team} Team`;
+  for (const k in bots) scene.remove(bots[k].model.root, bots[k].ring);
+  $('bMode').textContent = cfg.br === 'auto' ? 'BR: automatic' : 'BR: manual';
+  resetObjects(); buildWalls();
+  bots.TR = makeBot('TR'); bots.BR = makeBot('BR'); home(bots.TR); home(bots.BR);
+  buildGrid();
+  delivered = violations = elapsed = 0; enshrined = mandateDone = false; timeLeft = cfg.clock;
+  labelsGroup.clear();
+  label('Storage Area', U(1000), 850, 500); label('Ground Shared Area', MID, 420, SKY_Z); label('Mustika Pillar', MID, 820, MUSTIKA_Z);
+  label('Ramp', U(1250), 250, 3300); label('Transfer Area', U(1250), 750, 6800); label('Stairs', U(1250), 250, 8000);
+  label('Central Pillar', MID, 1950, MID);
+}
+function startMatch() {
+  const f = new FormData($('setup'));
+  cfg.team = f.get('team'); cfg.br = f.get('br'); cfg.ref = f.get('ref'); cfg.clock = +f.get('clock');
+  setup(); active = 'TR';
+  $('startCover').style.display = $('endCover').style.display = 'none';
+  if (document.activeElement) document.activeElement.blur();
+  playing = true; setFollow(true);
+  say(cfg.br === 'auto' ? 'Go! Fetch Earth Blocks from the Storage Area at the far end.' : 'Go! Press Tab to switch between TR and BR.');
+}
+function endMatch() {
+  playing = false;
+  const k = tally(), m = towers();
+  $('endTitle').textContent = `Time! ${cfg.team} Team: ${k.total} points`;
+  $('endBody').innerHTML = rows(k) + `<div class="row"><span>Complete Towers</span><span>${m.total}</span></div><div class="row"><span>Violations</span><span>${violations}</span></div><p class="muted" style="margin-top:8px">Objects still held by a robot at the buzzer score nothing (rule 4.6.3).</p>`;
+  $('endCover').style.display = 'flex';
+}
+$('setup').addEventListener('submit', e => { e.preventDefault(); startMatch(); });
+$('setup').addEventListener('change', e => { if (e.target.name === 'team') { cfg.team = e.target.value; setup(); } });
+const toMenu = () => { playing = false; $('endCover').style.display = 'none'; $('startCover').style.display = 'flex'; };
+$('again').onclick = toMenu;
+$('bNew').onclick = toMenu;
+$('bMode').onclick = e => { command('KeyM'); e.target.blur(); };
+$('bCam').onclick = e => { command('KeyC'); e.target.blur(); };
+
+setup(); setFollow(false);
+let last = performance.now();
+function frame(now) {
+  requestAnimationFrame(frame);
+  const dt = Math.min(0.05, Math.max(0.001, (now-last)/1000)); last = now;
+  if (playing) step(dt);
+  const { p, t } = drawBots(dt);
+  if (follow && playing) {
+    const r = bots[active], k = Math.min(1, dt*6);
+    tmp.set(r.x*S, r.y*S+0.4, r.z*S).sub(controls.target).multiplyScalar(k);
+    controls.target.add(tmp); camera.position.add(tmp);
+  }
+  controls.update();
+  hud(p, t, dt);
+  renderer.render(scene, camera);
+}
+requestAnimationFrame(frame);
+addEventListener('resize', () => {
+  camera.aspect = innerWidth/innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight);
+});
+</script>
+</body>
+</html>
